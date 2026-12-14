@@ -16,11 +16,27 @@ TARGET_H := 1440
 MANAGED_PROFILE_NAME := "PoE2 21.5:9 (AHK Managed)"
 MANAGED_PROFILE_UUID := "{706F6532-2159-4148-8B00-000000003440}"
 
-; --- Tray Menu ---
-A_IconTip := "PoE2 21.5:9 Borderless & FancyZones Helper"
+; Auto-start shortcut path (shell:startup)
+STARTUP_LNK := A_Startup "\PoE2 Borderless Toggle.lnk"
+AUTOSTART_MENU_LABEL := "Start with Windows"
+CONFLICT_MENU_LABEL := "Overwrite Auto-Start to Current Mode"
+
+; Stores original window state per HWND so pressing Ctrl+Alt+B again restores it
+global SavedWindows := Map()
+global StatusGui := ""
+global StatusEdit := ""
+global ConflictMenuShown := false
+
+; --- Tray Menu Setup ---
+A_IconTip := "PoE2 21.5:9 Borderless & FancyZones Helper (" (A_IsCompiled ? "Packed EXE" : "Script") ")"
 A_TrayMenu.Insert("1&", "Check FancyZones Status (Ctrl+Alt+Shift+F)", (*) => ShowFancyZonesGui("Check"))
 A_TrayMenu.Insert("2&", "Sync '" MANAGED_PROFILE_NAME "' Profile", (*) => ShowFancyZonesGui("Sync"))
 A_TrayMenu.Insert("3&") ; separator
+A_TrayMenu.Insert("4&", AUTOSTART_MENU_LABEL, (*) => ToggleAutoStart())
+A_TrayMenu.Insert("5&") ; separator
+
+; Sync tray checkmark and check for Script vs. Packed EXE startup conflicts on launch
+InitAutoStart()
 
 ; --- Hotkeys ---
 ; Ctrl + Alt + B       -> Toggle borderless 3440x1440 on active window
@@ -29,10 +45,175 @@ A_TrayMenu.Insert("3&") ; separator
 ^!b::ToggleBorderless()
 ^+!f::ShowFancyZonesGui("Check")
 
-; Stores original window state per HWND so pressing Ctrl+Alt+B again restores it
-global SavedWindows := Map()
-global StatusGui := ""
-global StatusEdit := ""
+; ============================================================================
+; Auto-Start Management (Script vs. Packed EXE conflict detection & resolution)
+; ============================================================================
+
+GetCurrentLaunchSpec() {
+    if A_IsCompiled {
+        return {
+            mode: "Packed EXE",
+            target: A_ScriptFullPath,
+            args: "",
+            dir: A_ScriptDir,
+            entryPath: A_ScriptFullPath
+        }
+    }
+    return {
+        mode: "Script (.ahk)",
+        target: A_AhkPath,
+        args: '"' A_ScriptFullPath '"',
+        dir: A_ScriptDir,
+        entryPath: A_ScriptFullPath
+    }
+}
+
+GetStartupShortcutInfo() {
+    global STARTUP_LNK
+    if !FileExist(STARTUP_LNK)
+        return ""
+
+    try {
+        FileGetShortcut(STARTUP_LNK, &outTarget, &outDir, &outArgs)
+    } catch {
+        return { mode: "Unknown/Corrupt", target: "", args: "", entryPath: "(unreadable shortcut)" }
+    }
+
+    cleanArgs := Trim(outArgs, ' "')
+    if RegExMatch(outTarget, "i)\.ahk$")
+        return { mode: "Script (.ahk)", target: outTarget, args: outArgs, entryPath: outTarget }
+    if RegExMatch(cleanArgs, "i)\.ahk$")
+        return { mode: "Script (.ahk)", target: outTarget, args: outArgs, entryPath: cleanArgs }
+    return { mode: "Packed EXE", target: outTarget, args: outArgs, entryPath: outTarget }
+}
+
+GetAutoStartState() {
+    info := GetStartupShortcutInfo()
+    if !IsObject(info)
+        return { status: "disabled", existing: "" }
+
+    cur := GetCurrentLaunchSpec()
+    modeMatches := (info.mode = cur.mode)
+    pathMatches := (StrLower(info.entryPath) = StrLower(cur.entryPath))
+    targetMatches := (StrLower(info.target) = StrLower(cur.target))
+
+    if (modeMatches && pathMatches && targetMatches)
+        return { status: "synced", existing: info }
+
+    return { status: "conflict", existing: info }
+}
+
+WriteAutoStartShortcut() {
+    global STARTUP_LNK
+    cur := GetCurrentLaunchSpec()
+    FileCreateShortcut(
+        cur.target,
+        STARTUP_LNK,
+        cur.dir,
+        cur.args,
+        "PoE2 21.5:9 Borderless & FancyZones Helper (" cur.mode ")"
+    )
+    RefreshAutoStartMenu()
+    ShowNotice("Auto-start ON (" cur.mode ")")
+}
+
+RemoveAutoStartShortcut() {
+    global STARTUP_LNK
+    if FileExist(STARTUP_LNK)
+        FileDelete(STARTUP_LNK)
+    RefreshAutoStartMenu()
+    ShowNotice("Auto-start OFF")
+}
+
+RefreshAutoStartMenu() {
+    global AUTOSTART_MENU_LABEL, CONFLICT_MENU_LABEL, ConflictMenuShown
+
+    state := GetAutoStartState()
+    if (state.status = "disabled") {
+        A_TrayMenu.Uncheck(AUTOSTART_MENU_LABEL)
+    } else {
+        A_TrayMenu.Check(AUTOSTART_MENU_LABEL)
+    }
+
+    if (state.status = "conflict") {
+        if !ConflictMenuShown {
+            A_TrayMenu.Insert("5&", CONFLICT_MENU_LABEL, (*) => OverwriteAutoStartPrompt(false))
+            ConflictMenuShown := true
+        }
+    } else if ConflictMenuShown {
+        try A_TrayMenu.Delete(CONFLICT_MENU_LABEL)
+        ConflictMenuShown := false
+    }
+}
+
+InitAutoStart() {
+    RefreshAutoStartMenu()
+    state := GetAutoStartState()
+    if (state.status = "conflict") {
+        ; Delay slightly so tray icon is ready before showing conflict prompt
+        SetTimer(() => OverwriteAutoStartPrompt(true), -400)
+    }
+}
+
+OverwriteAutoStartPrompt(isStartupCheck := false) {
+    state := GetAutoStartState()
+    if (state.status != "conflict") {
+        RefreshAutoStartMenu()
+        return
+    }
+
+    cur := GetCurrentLaunchSpec()
+    ex := state.existing
+
+    msg := "Auto-start conflict detected.`n`n"
+        . "Current running mode: " cur.mode "`n"
+        . "Current path: " cur.entryPath "`n`n"
+        . "Registered auto-start mode: " ex.mode "`n"
+        . "Registered path: " ex.entryPath "`n`n"
+        . "Overwrite the Windows auto-start entry to use this " cur.mode "?"
+
+    res := MsgBox(msg, "PoE2 Borderless - Auto-Start Conflict", "YesNo Icon!")
+    if (res = "Yes") {
+        WriteAutoStartShortcut()
+    } else {
+        RefreshAutoStartMenu()
+    }
+}
+
+ToggleAutoStart() {
+    state := GetAutoStartState()
+    cur := GetCurrentLaunchSpec()
+
+    if (state.status = "disabled") {
+        WriteAutoStartShortcut()
+        return
+    }
+
+    if (state.status = "synced") {
+        RemoveAutoStartShortcut()
+        return
+    }
+
+    ; Conflict state: offer Overwrite (Yes) / Disable (No) / Cancel
+    ex := state.existing
+    msg := "Auto-start is currently enabled for a different mode or path:`n`n"
+        . "Registered: " ex.mode " (" ex.entryPath ")`n"
+        . "Current:    " cur.mode " (" cur.entryPath ")`n`n"
+        . "Yes = Overwrite auto-start to current " cur.mode "`n"
+        . "No  = Disable auto-start`n"
+        . "Cancel = Keep unchanged"
+
+    res := MsgBox(msg, "PoE2 Borderless - Auto-Start Conflict", "YesNoCancel Icon?")
+    if (res = "Yes") {
+        WriteAutoStartShortcut()
+    } else if (res = "No") {
+        RemoveAutoStartShortcut()
+    }
+}
+
+; ============================================================================
+; Borderless Toggle (DPI-Aware Physical Pixels)
+; ============================================================================
 
 ToggleBorderless() {
     global SavedWindows, TARGET_X, TARGET_Y, TARGET_W, TARGET_H
@@ -109,6 +290,10 @@ ToggleBorderless() {
 
     ShowNotice("Borderless ON (" TARGET_W "x" TARGET_H " @ X=" TARGET_X ")")
 }
+
+; ============================================================================
+; FancyZones Check & Sync GUI
+; ============================================================================
 
 RunFancyZonesManager(action) {
     global TARGET_X, TARGET_Y, TARGET_W, TARGET_H, MANAGED_PROFILE_NAME, MANAGED_PROFILE_UUID
