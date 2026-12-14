@@ -315,9 +315,16 @@ ToggleBorderless() {
 RunFancyZonesManager(action) {
     global TARGET_X, TARGET_Y, TARGET_W, TARGET_H, MANAGED_PROFILE_NAME, MANAGED_PROFILE_UUID
 
-    psScript := A_ScriptDir "\fancyzones_manager.ps1"
-    if !FileExist(psScript)
-        return "ERROR: Missing helper script:`r`n" psScript
+    isTempPs := false
+    if A_IsCompiled {
+        psScript := A_Temp "\poe2_fz_manager_" A_TickCount ".ps1"
+        FileInstall("fancyzones_manager.ps1", psScript, 1)
+        isTempPs := true
+    } else {
+        psScript := A_ScriptDir "\fancyzones_manager.ps1"
+        if !FileExist(psScript)
+            return "ERROR: Missing helper script:`r`n" psScript
+    }
 
     tmpFile := A_Temp "\poe2_fz_status_" A_TickCount ".txt"
     cmd := 'powershell.exe -NoProfile -ExecutionPolicy Bypass -File "' psScript '"'
@@ -331,6 +338,9 @@ RunFancyZonesManager(action) {
         . ' -OutFile "' tmpFile '"'
 
     exitCode := RunWait(cmd, A_ScriptDir, "Hide")
+    if isTempPs
+        try FileDelete(psScript)
+
     if FileExist(tmpFile) {
         output := FileRead(tmpFile, "UTF-8")
         try FileDelete(tmpFile)

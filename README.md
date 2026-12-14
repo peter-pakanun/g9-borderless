@@ -60,9 +60,9 @@ TARGET_W := 3440
 TARGET_H := 1440
 ```
 
-## Build (Packed EXE)
+## Build (Single-File Packed EXE)
 
-Compile `borderless_toggle.ahk` into a standalone 64-bit executable with the embedded `app.ico` using `Ahk2Exe` (included with AutoHotkey v2):
+Compile `borderless_toggle.ahk` into a **single self-contained 64-bit executable** (bundles both `app.ico` and `fancyzones_manager.ps1` via `FileInstall`) using `Ahk2Exe`:
 
 ```powershell
 New-Item -ItemType Directory -Force -Path dist | Out-Null
@@ -71,10 +71,9 @@ New-Item -ItemType Directory -Force -Path dist | Out-Null
   /out "dist\borderless_toggle.exe" `
   /icon "app.ico" `
   /base "C:\Program Files\AutoHotkey\v2\AutoHotkey64.exe"
-Copy-Item "fancyzones_manager.ps1" "dist\" -Force
 ```
 
-> Keep `fancyzones_manager.ps1` next to `borderless_toggle.exe` so the FancyZones Check & Sync window works when running the packed executable.
+The resulting `dist\borderless_toggle.exe` has no external file dependencies and can be moved anywhere on its own.
 
 ## Streaming & Setup Tips
 
