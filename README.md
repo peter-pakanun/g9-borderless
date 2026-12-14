@@ -64,5 +64,6 @@ TARGET_H := 1440
 
 For the full dual-PC OBS + capture-card optimization guide (`3440×1440` → `2560×1440 YUY2` → `2560×1080` 1:1 crop, active-only capture rules, and Lanczos vs. Area scaling), see [STREAMING_OPTIMIZATION.md](STREAMING_OPTIMIZATION.md).
 
+- **Tray Icon & Menu:** Uses the bundled `app.ico` in both Script (`.ahk`) and Packed EXE (`;@Ahk2Exe-SetMainIcon app.ico`) modes, with all default AutoHotkey tray menu items removed (double-clicking the tray icon opens the FancyZones Check & Sync window).
 - **Auto-start (Tray Menu):** Right-click the tray icon and toggle **`Start with Windows`** (checkbox). It automatically detects whether you are running from a **Script (`.ahk`)** or a **Packed EXE (`.exe`)**; if the existing startup shortcut points to a different mode or path, it prompts to overwrite it (and adds an **`Overwrite Auto-Start to Current Mode`** tray item if deferred).
 - **Elevated games:** If a game runs as Administrator, run the script as Administrator or via `AutoHotkey64_UIA.exe`.

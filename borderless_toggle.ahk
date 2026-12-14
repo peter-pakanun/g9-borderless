@@ -1,5 +1,7 @@
 #Requires AutoHotkey v2.0
 #SingleInstance Force
+;@Ahk2Exe-SetMainIcon app.ico
+;@Ahk2Exe-SetProductName PoE2 21.5:9 Borderless & FancyZones Helper
 
 ; Use physical pixels regardless of Windows DPI scaling (e.g. 150%)
 DllCall("SetThreadDpiAwarenessContext", "ptr", -4, "ptr")
@@ -27,13 +29,26 @@ global StatusGui := ""
 global StatusEdit := ""
 global ConflictMenuShown := false
 
-; --- Tray Menu Setup ---
+; --- Tray Icon & Custom-Only Tray Menu ---
+ICON_PATH := A_ScriptDir "\app.ico"
+if A_IsCompiled {
+    TraySetIcon(A_ScriptFullPath, 1)
+} else if FileExist(ICON_PATH) {
+    TraySetIcon(ICON_PATH)
+}
+
 A_IconTip := "PoE2 21.5:9 Borderless & FancyZones Helper (" (A_IsCompiled ? "Packed EXE" : "Script") ")"
-A_TrayMenu.Insert("1&", "Check FancyZones Status (Ctrl+Alt+Shift+F)", (*) => ShowFancyZonesGui("Check"))
-A_TrayMenu.Insert("2&", "Sync '" MANAGED_PROFILE_NAME "' Profile", (*) => ShowFancyZonesGui("Sync"))
-A_TrayMenu.Insert("3&") ; separator
-A_TrayMenu.Insert("4&", AUTOSTART_MENU_LABEL, (*) => ToggleAutoStart())
-A_TrayMenu.Insert("5&") ; separator
+
+; Remove all default AutoHotkey tray menu items and build a clean custom menu
+A_TrayMenu.Delete()
+A_TrayMenu.Add("Check FancyZones Status (Ctrl+Alt+Shift+F)", (*) => ShowFancyZonesGui("Check"))
+A_TrayMenu.Add("Sync '" MANAGED_PROFILE_NAME "' Profile", (*) => ShowFancyZonesGui("Sync"))
+A_TrayMenu.Add() ; separator
+A_TrayMenu.Add(AUTOSTART_MENU_LABEL, (*) => ToggleAutoStart())
+A_TrayMenu.Add() ; separator
+A_TrayMenu.Add("Reload", (*) => Reload())
+A_TrayMenu.Add("Exit", (*) => ExitApp())
+A_TrayMenu.Default := "Check FancyZones Status (Ctrl+Alt+Shift+F)"
 
 ; Sync tray checkmark and check for Script vs. Packed EXE startup conflicts on launch
 InitAutoStart()
@@ -104,14 +119,16 @@ GetAutoStartState() {
 }
 
 WriteAutoStartShortcut() {
-    global STARTUP_LNK
+    global STARTUP_LNK, ICON_PATH
     cur := GetCurrentLaunchSpec()
+    iconFile := A_IsCompiled ? A_ScriptFullPath : (FileExist(ICON_PATH) ? ICON_PATH : "")
     FileCreateShortcut(
         cur.target,
         STARTUP_LNK,
         cur.dir,
         cur.args,
-        "PoE2 21.5:9 Borderless & FancyZones Helper (" cur.mode ")"
+        "PoE2 21.5:9 Borderless & FancyZones Helper (" cur.mode ")",
+        iconFile
     )
     RefreshAutoStartMenu()
     ShowNotice("Auto-start ON (" cur.mode ")")
