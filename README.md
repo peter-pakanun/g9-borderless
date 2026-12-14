@@ -60,6 +60,22 @@ TARGET_W := 3440
 TARGET_H := 1440
 ```
 
+## Build (Packed EXE)
+
+Compile `borderless_toggle.ahk` into a standalone 64-bit executable with the embedded `app.ico` using `Ahk2Exe` (included with AutoHotkey v2):
+
+```powershell
+New-Item -ItemType Directory -Force -Path dist | Out-Null
+& "C:\Program Files\AutoHotkey\Compiler\Ahk2Exe.exe" `
+  /in "borderless_toggle.ahk" `
+  /out "dist\borderless_toggle.exe" `
+  /icon "app.ico" `
+  /base "C:\Program Files\AutoHotkey\v2\AutoHotkey64.exe"
+Copy-Item "fancyzones_manager.ps1" "dist\" -Force
+```
+
+> Keep `fancyzones_manager.ps1` next to `borderless_toggle.exe` so the FancyZones Check & Sync window works when running the packed executable.
+
 ## Streaming & Setup Tips
 
 For the full dual-PC OBS + capture-card optimization guide (`3440×1440` → `2560×1440 YUY2` → `2560×1080` 1:1 crop, active-only capture rules, and Lanczos vs. Area scaling), see [STREAMING_OPTIMIZATION.md](STREAMING_OPTIMIZATION.md).
