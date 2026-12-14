@@ -5,20 +5,15 @@
 DllCall("SetThreadDpiAwarenessContext", "ptr", -4, "ptr")
 
 ; --- Configuration (Physical Pixels on 5120x1440) ---
-; Matches your "QAHD" FancyZones center column flush (818 | 3484 | 818):
-TARGET_X := 818
+; Exact 21.5:9 (3440x1440) centered — scales cleanly 4:3 down to 2580x1080:
+TARGET_X := 840
 TARGET_Y := 0
-TARGET_W := 3484
+TARGET_W := 3440
 TARGET_H := 1440
 
-; Exact 21.5:9 (3440x1440) centered (uncomment these 4 lines if preferred):
-; TARGET_X := 840
-; TARGET_Y := 0
-; TARGET_W := 3440
-; TARGET_H := 1440
-
-; Hotkey: Win + Alt + B  (# = Win, ! = Alt)
-#!b::ToggleBorderless()
+; Hotkey: Ctrl + Alt + B  (^ = Ctrl, ! = Alt)
+; Avoids Win+Alt+B which is Windows 11's built-in HDR toggle shortcut.
+^!b::ToggleBorderless()
 
 ; Stores original window state per HWND so pressing the hotkey again restores it
 global SavedWindows := Map()

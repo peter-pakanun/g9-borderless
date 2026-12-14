@@ -11,7 +11,7 @@ AutoHotkey v2 script to toggle borderless windowed mode on a custom centered reg
 
 1. Run `borderless_toggle.ahk` (double-click to keep it running in the system tray).
 2. Set your game to **Windowed** mode and focus its window.
-3. Press **`Win + Alt + B`** to toggle:
+3. Press **`Ctrl + Alt + B`** to toggle:
    - **ON:** Removes title bar and window borders and snaps the window to the configured physical-pixel rectangle.
    - **OFF:** Restores the window's original borders, style, and position.
 
@@ -20,17 +20,11 @@ AutoHotkey v2 script to toggle borderless windowed mode on a custom centered reg
 Edit the top of `borderless_toggle.ahk` to change the target rectangle (in physical pixels) or hotkey:
 
 ```ahk
-; Default: matches a 3-column FancyZones layout (818 | 3484 | 818) on 5120x1440
-TARGET_X := 818
+; Exact 21.5:9 (3440x1440) centered on 5120x1440 (scales cleanly 4:3 to 2580x1080)
+TARGET_X := 840
 TARGET_Y := 0
-TARGET_W := 3484
+TARGET_W := 3440
 TARGET_H := 1440
-
-; Exact 21.5:9 (3440x1440) centered:
-; TARGET_X := 840
-; TARGET_Y := 0
-; TARGET_W := 3440
-; TARGET_H := 1440
 ```
 
 ## Notes
