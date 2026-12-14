@@ -62,6 +62,7 @@ TARGET_H := 1440
 
 ## Streaming & Setup Tips
 
-- **OBS Capture:** Use **Game Capture** targeting the Path of Exile 2 window so OBS pulls the `3440×1440` surface directly instead of capturing/scaling the full `5120×1440` desktop.
+For the full dual-PC OBS + capture-card optimization guide (`3440×1440` → `2560×1440 YUY2` → `2560×1080` 1:1 crop, active-only capture rules, and Lanczos vs. Area scaling), see [STREAMING_OPTIMIZATION.md](STREAMING_OPTIMIZATION.md).
+
 - **Auto-start:** Place a shortcut to `borderless_toggle.ahk` in `shell:startup` (`Win + R` → `shell:startup`).
 - **Elevated games:** If a game runs as Administrator, run the script as Administrator or via `AutoHotkey64_UIA.exe`.
