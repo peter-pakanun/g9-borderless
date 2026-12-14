@@ -5,18 +5,34 @@
 DllCall("SetThreadDpiAwarenessContext", "ptr", -4, "ptr")
 
 ; --- Configuration (Physical Pixels on 5120x1440) ---
-; Exact 21.5:9 (3440x1440) centered — scales cleanly 4:3 down to 2580x1080:
+; Exact 21.5:9 (3440x1440) centered for Path of Exile 2 (no letterbox/pillarbox).
+; Scales cleanly 4:3 (0.75x) down to 2580x1080 for streaming/encoding.
 TARGET_X := 840
 TARGET_Y := 0
 TARGET_W := 3440
 TARGET_H := 1440
 
-; Hotkey: Ctrl + Alt + B  (^ = Ctrl, ! = Alt)
-; Avoids Win+Alt+B which is Windows 11's built-in HDR toggle shortcut.
-^!b::ToggleBorderless()
+; AHK-managed PowerToys FancyZones profile (single source of truth)
+MANAGED_PROFILE_NAME := "PoE2 21.5:9 (AHK Managed)"
+MANAGED_PROFILE_UUID := "{706F6532-2159-4148-8B00-000000003440}"
 
-; Stores original window state per HWND so pressing the hotkey again restores it
+; --- Tray Menu ---
+A_IconTip := "PoE2 21.5:9 Borderless & FancyZones Helper"
+A_TrayMenu.Insert("1&", "Check FancyZones Status (Ctrl+Alt+Shift+F)", (*) => ShowFancyZonesGui("Check"))
+A_TrayMenu.Insert("2&", "Sync '" MANAGED_PROFILE_NAME "' Profile", (*) => ShowFancyZonesGui("Sync"))
+A_TrayMenu.Insert("3&") ; separator
+
+; --- Hotkeys ---
+; Ctrl + Alt + B       -> Toggle borderless 3440x1440 on active window
+;                         (Avoids Win+Alt+B which is Windows 11's built-in HDR toggle)
+; Ctrl + Alt + Shift+F -> Open FancyZones Check & Sync window
+^!b::ToggleBorderless()
+^+!f::ShowFancyZonesGui("Check")
+
+; Stores original window state per HWND so pressing Ctrl+Alt+B again restores it
 global SavedWindows := Map()
+global StatusGui := ""
+global StatusEdit := ""
 
 ToggleBorderless() {
     global SavedWindows, TARGET_X, TARGET_Y, TARGET_W, TARGET_H
@@ -92,6 +108,64 @@ ToggleBorderless() {
         , "uint", SWP_FLAGS)
 
     ShowNotice("Borderless ON (" TARGET_W "x" TARGET_H " @ X=" TARGET_X ")")
+}
+
+RunFancyZonesManager(action) {
+    global TARGET_X, TARGET_Y, TARGET_W, TARGET_H, MANAGED_PROFILE_NAME, MANAGED_PROFILE_UUID
+
+    psScript := A_ScriptDir "\fancyzones_manager.ps1"
+    if !FileExist(psScript)
+        return "ERROR: Missing helper script:`r`n" psScript
+
+    tmpFile := A_Temp "\poe2_fz_status_" A_TickCount ".txt"
+    cmd := 'powershell.exe -NoProfile -ExecutionPolicy Bypass -File "' psScript '"'
+        . ' -Action ' action
+        . ' -TargetX ' TARGET_X
+        . ' -TargetY ' TARGET_Y
+        . ' -TargetW ' TARGET_W
+        . ' -TargetH ' TARGET_H
+        . ' -ProfileName "' MANAGED_PROFILE_NAME '"'
+        . ' -ProfileUuid "' MANAGED_PROFILE_UUID '"'
+        . ' -OutFile "' tmpFile '"'
+
+    exitCode := RunWait(cmd, A_ScriptDir, "Hide")
+    if FileExist(tmpFile) {
+        output := FileRead(tmpFile, "UTF-8")
+        try FileDelete(tmpFile)
+        return output
+    }
+    return "ERROR: fancyzones_manager.ps1 failed (exit code " exitCode ")."
+}
+
+ShowFancyZonesGui(initialAction := "Check") {
+    global StatusGui, StatusEdit
+
+    if IsObject(StatusGui) {
+        try StatusGui.Destroy()
+    }
+
+    StatusGui := Gui("+AlwaysOnTop -MinimizeBox", "PoE2 21.5:9 - FancyZones Check & Sync")
+    StatusGui.SetFont("s10", "Consolas")
+    StatusEdit := StatusGui.AddEdit("w680 r20 ReadOnly -Wrap +HScroll", "Checking FancyZones...")
+
+    StatusGui.SetFont("s9", "Segoe UI")
+    btnSync := StatusGui.AddButton("w220 h30", "Sync AHK-Managed Profile")
+    btnRefresh := StatusGui.AddButton("x+10 yp w120 h30", "Refresh Check")
+    btnClose := StatusGui.AddButton("x+10 yp w100 h30", "Close")
+
+    btnSync.OnEvent("Click", (*) => UpdateStatusText("Sync"))
+    btnRefresh.OnEvent("Click", (*) => UpdateStatusText("Check"))
+    btnClose.OnEvent("Click", (*) => StatusGui.Destroy())
+    StatusGui.OnEvent("Escape", (*) => StatusGui.Destroy())
+
+    StatusGui.Show("AutoSize Center")
+    UpdateStatusText(initialAction)
+}
+
+UpdateStatusText(action) {
+    global StatusEdit
+    StatusEdit.Value := (action = "Sync" ? "Syncing AHK-managed FancyZones profile..." : "Checking active FancyZones layout...")
+    StatusEdit.Value := RunFancyZonesManager(action)
 }
 
 ShowNotice(msg) {

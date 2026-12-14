@@ -1,0 +1,292 @@
+[CmdletBinding()]
+param(
+    [ValidateSet("Check", "Sync")]
+    [string]$Action = "Check",
+
+    [int]$TargetX = 840,
+    [int]$TargetY = 0,
+    [int]$TargetW = 3440,
+    [int]$TargetH = 1440,
+
+    [string]$ProfileName = "PoE2 21.5:9 (AHK Managed)",
+    [string]$ProfileUuid = "{706F6532-2159-4148-8B00-000000003440}",
+    [string]$OutFile = ""
+)
+
+$ErrorActionPreference = "Stop"
+
+# Ensure Per-Monitor V2 DPI awareness so screen bounds are in physical pixels
+Add-Type @"
+using System;
+using System.Runtime.InteropServices;
+public class FzDpiHelper {
+    [DllImport("user32.dll")] public static extern bool SetProcessDpiAwarenessContext(IntPtr value);
+    [DllImport("user32.dll")] public static extern uint GetDpiForSystem();
+}
+"@
+[FzDpiHelper]::SetProcessDpiAwarenessContext([IntPtr](-4)) | Out-Null
+Add-Type -AssemblyName System.Windows.Forms
+
+$primary = [System.Windows.Forms.Screen]::PrimaryScreen
+$screenW = $primary.Bounds.Width
+$screenH = $primary.Bounds.Height
+$dpi = [FzDpiHelper]::GetDpiForSystem()
+$dpiPct = [math]::Round($dpi / 96.0 * 100)
+
+$fzDir = Join-Path $env:LocalAppData "Microsoft\PowerToys\FancyZones"
+$customPath = Join-Path $fzDir "custom-layouts.json"
+$appliedPath = Join-Path $fzDir "applied-layouts.json"
+$vdPath = Join-Path $fzDir "last-used-virtual-desktop.json"
+$editorPath = Join-Path $fzDir "editor-parameters.json"
+
+if (-not (Test-Path $fzDir)) {
+    Write-Output "ERROR: PowerToys FancyZones directory not found at: $fzDir"
+    exit 1
+}
+
+function Read-JsonFile([string]$path) {
+    if (-not (Test-Path $path)) { return $null }
+    return (Get-Content -Path $path -Raw -Encoding UTF8 | ConvertFrom-Json)
+}
+
+function Write-JsonNoBom([string]$path, $obj) {
+    $json = $obj | ConvertTo-Json -Depth 10
+    $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+    [System.IO.File]::WriteAllText($path, $json, $utf8NoBom)
+}
+
+# Compute expected 3-column FancyZones grid percentages (10,000-unit scale)
+$leftPx = $TargetX
+$centerPx = $TargetW
+$rightPx = $screenW - $TargetX - $TargetW
+
+if ($leftPx -lt 0 -or $rightPx -lt 0 -or $centerPx -le 0) {
+    Write-Output "ERROR: Target region (X=$TargetX, W=$TargetW) does not fit inside ${screenW}x${screenH}."
+    exit 1
+}
+
+$expLeftPct = [int][math]::Round($leftPx / $screenW * 10000.0)
+$expRightPct = [int][math]::Round($rightPx / $screenW * 10000.0)
+$expCenterPct = 10000 - $expLeftPct - $expRightPct
+
+$expLeftActualPx = [int][math]::Round($screenW * $expLeftPct / 10000.0)
+$expCenterActualPx = [int][math]::Round($screenW * $expCenterPct / 10000.0)
+$expRightActualPx = [int][math]::Round($screenW * $expRightPct / 10000.0)
+
+# Determine active virtual desktop and primary monitor identifier
+$vdObj = Read-JsonFile $vdPath
+$activeVd = if ($vdObj) { $vdObj.'last-used-virtual-desktop' } else { $null }
+
+$editorObj = Read-JsonFile $editorPath
+$primaryMonitorId = $null
+$primaryMonitorInstance = $null
+$primaryMonitorSerial = $null
+if ($editorObj -and $editorObj.monitors) {
+    $sel = $editorObj.monitors | Where-Object { $_.'is-selected' -eq $true } | Select-Object -First 1
+    if (-not $sel) { $sel = $editorObj.monitors | Select-Object -First 1 }
+    if ($sel) {
+        $primaryMonitorId = $sel.monitor
+        $primaryMonitorInstance = $sel.'monitor-instance-id'
+        $primaryMonitorSerial = $sel.'monitor-serial-number'
+    }
+}
+
+$appliedObj = Read-JsonFile $appliedPath
+$customObj = Read-JsonFile $customPath
+
+if (-not $appliedObj -or -not $customObj) {
+    Write-Output "ERROR: Missing applied-layouts.json or custom-layouts.json in $fzDir"
+    exit 1
+}
+
+function Find-ActiveAppliedEntry($appliedList) {
+    # 1. Exact match on monitor + virtual desktop
+    if ($primaryMonitorId -and $activeVd) {
+        $m = $appliedList | Where-Object {
+            $_.device.monitor -eq $primaryMonitorId -and $_.device.'virtual-desktop' -eq $activeVd
+        } | Select-Object -First 1
+        if ($m) { return $m }
+    }
+    # 2. Match on monitor-number 1 + active virtual desktop
+    if ($activeVd) {
+        $m = $appliedList | Where-Object {
+            $_.device.'monitor-number' -eq 1 -and $_.device.'virtual-desktop' -eq $activeVd
+        } | Select-Object -First 1
+        if ($m) { return $m }
+    }
+    # 3. Fallback to first entry matching primaryMonitorId or monitor-number 1
+    if ($primaryMonitorId) {
+        $m = $appliedList | Where-Object { $_.device.monitor -eq $primaryMonitorId } | Select-Object -First 1
+        if ($m) { return $m }
+    }
+    return ($appliedList | Select-Object -First 1)
+}
+
+if ($Action -eq "Sync") {
+    # One-time safety backup before modifying PowerToys files
+    foreach ($p in @($customPath, $appliedPath)) {
+        $bak = "$p.bak"
+        if (-not (Test-Path $bak)) {
+            Copy-Item -Path $p -Destination $bak -Force
+        }
+    }
+
+    # Build the AHK-managed 3-column grid layout
+    $managedLayout = [ordered]@{
+        uuid = $ProfileUuid
+        name = $ProfileName
+        type = "grid"
+        info = [ordered]@{
+            rows = 1
+            columns = 3
+            'rows-percentage' = @(10000)
+            'columns-percentage' = @($expLeftPct, $expCenterPct, $expRightPct)
+            'cell-child-map' = @(,@(0, 1, 2))
+            'show-spacing' = $false
+            spacing = 0
+            'sensitivity-radius' = 20
+        }
+    }
+
+    # Upsert into custom-layouts.json without disturbing user layouts
+    $newCustomList = New-Object System.Collections.ArrayList
+    $replaced = $false
+    foreach ($layout in @($customObj.'custom-layouts')) {
+        if ($layout.uuid -ieq $ProfileUuid) {
+            [void]$newCustomList.Add($managedLayout)
+            $replaced = $true
+        } else {
+            [void]$newCustomList.Add($layout)
+        }
+    }
+    if (-not $replaced) {
+        [void]$newCustomList.Add($managedLayout)
+    }
+
+    $outCustom = [ordered]@{ 'custom-layouts' = @($newCustomList.ToArray()) }
+    Write-JsonNoBom $customPath $outCustom
+
+    # Update active monitor + virtual desktop in applied-layouts.json
+    $activeEntry = Find-ActiveAppliedEntry @($appliedObj.'applied-layouts')
+    if (-not $activeEntry) {
+        Write-Output "ERROR: Could not find an active monitor entry in applied-layouts.json."
+        exit 1
+    }
+
+    $activeEntry.'applied-layout'.uuid = $ProfileUuid
+    $activeEntry.'applied-layout'.type = "custom"
+    $activeEntry.'applied-layout'.'show-spacing' = $false
+    $activeEntry.'applied-layout'.spacing = 0
+    $activeEntry.'applied-layout'.'zone-count' = 3
+
+    Write-JsonNoBom $appliedPath $appliedObj
+
+    # Re-read for post-sync verification report
+    $appliedObj = Read-JsonFile $appliedPath
+    $customObj = Read-JsonFile $customPath
+}
+
+# --- Build Check / Status Report ---
+$activeEntry = Find-ActiveAppliedEntry @($appliedObj.'applied-layouts')
+$activeUuid = if ($activeEntry) { $activeEntry.'applied-layout'.uuid } else { "(none)" }
+$activeType = if ($activeEntry) { $activeEntry.'applied-layout'.type } else { "(none)" }
+$activeShowSpacing = if ($activeEntry) { [bool]$activeEntry.'applied-layout'.'show-spacing' } else { $false }
+$activeSpacing = if ($activeEntry) { [int]$activeEntry.'applied-layout'.spacing } else { 0 }
+$activeMonitorLabel = if ($activeEntry) { $activeEntry.device.monitor } else { "(unknown)" }
+
+$matchedCustom = @($customObj.'custom-layouts') | Where-Object { $_.uuid -ieq $activeUuid } | Select-Object -First 1
+$activeName = if ($matchedCustom) { $matchedCustom.name } else { "Built-in ($activeType)" }
+$isManaged = ($activeUuid -ieq $ProfileUuid)
+
+$issues = New-Object System.Collections.ArrayList
+$currentColsLine = "N/A (not a 3-column custom grid)"
+$currentPxLine = "N/A"
+$deltaLine = ""
+
+if (-not $matchedCustom) {
+    [void]$issues.Add("Active layout is not a custom layout (currently: $activeName).")
+} elseif ($matchedCustom.type -ne "grid") {
+    [void]$issues.Add("Active custom layout '$activeName' is type '$($matchedCustom.type)', expected 3-column 'grid'.")
+} else {
+    $cols = @($matchedCustom.info.'columns-percentage')
+    $layoutShowSpacing = [bool]$matchedCustom.info.'show-spacing'
+    if ($cols.Count -ne 3) {
+        [void]$issues.Add("Expected 3 columns (Left | PoE2 | Right), found $($cols.Count).")
+    } else {
+        $cLeftPx = [int][math]::Round($screenW * $cols[0] / 10000.0)
+        $cCenterPx = [int][math]::Round($screenW * $cols[1] / 10000.0)
+        $cRightPx = [int][math]::Round($screenW * $cols[2] / 10000.0)
+
+        $currentColsLine = "$($cols[0]) | $($cols[1]) | $($cols[2])  (sum=$($cols[0]+$cols[1]+$cols[2]))"
+        $currentPxLine = "$cLeftPx | $cCenterPx | $cRightPx px"
+
+        $dLeft = $cLeftPx - $leftPx
+        $dCenter = $cCenterPx - $centerPx
+        $dRight = $cRightPx - $rightPx
+
+        if ([math]::Abs($dLeft) -gt 1 -or [math]::Abs($dCenter) -gt 1 -or [math]::Abs($dRight) -gt 1) {
+            $signC = if ($dCenter -ge 0) { "+$dCenter" } else { "$dCenter" }
+            $barHint = if ($dCenter -gt 0) { " (~$([math]::Round($dCenter / 2.0, 1)) px black bar per side)" } else { " (crops PoE2 width)" }
+            [void]$issues.Add("Center zone is ${cCenterPx}px instead of ${centerPx}px ($signC px)$barHint.")
+            $deltaLine = "Delta vs target: Left $($dLeft)px | Center $($signC)px | Right $($dRight)px"
+        }
+    }
+
+    if ($activeShowSpacing -or $layoutShowSpacing) {
+        [void]$issues.Add("Zone spacing is ON (spacing=${activeSpacing}px) -> causes gaps/misalignment; must be OFF.")
+    }
+}
+
+$status = if ($issues.Count -eq 0) {
+    if ($isManaged) { "OK (AHK-MANAGED PROFILE ACTIVE)" } else { "OK (DIMENSIONS MATCH TARGET)" }
+} else {
+    "MISMATCH (NEEDS SYNC OR ADJUSTMENT)"
+}
+
+$streamW = [int][math]::Round($TargetW * 1080.0 / $TargetH)
+
+$lines = @(
+    "=== PoE2 21.5:9 FancyZones Status ==="
+    "Result:          $status"
+    ""
+    "Monitor:         $activeMonitorLabel (${screenW}x${screenH} physical, ${dpiPct}% DPI)"
+    "PoE2 Target:     ${TargetW}x${TargetH} @ X=${TargetX}, Y=${TargetY}  (exact 21.5:9 -> ${streamW}x1080 stream)"
+    "Target Zones:    ${expLeftActualPx} | ${expCenterActualPx} | ${expRightActualPx} px"
+    "Target Grid %:   ${expLeftPct} | ${expCenterPct} | ${expRightPct}  (show-spacing: false)"
+    ""
+    "Active Layout:   $activeName"
+    "Active UUID:     $activeUuid"
+    "Active Grid %:   $currentColsLine"
+    "Active Zones:    $currentPxLine"
+    "Show Spacing:    $activeShowSpacing (spacing=${activeSpacing}px)"
+)
+
+if ($deltaLine) {
+    $lines += $deltaLine
+}
+
+if ($Action -eq "Sync") {
+    $lines += ""
+    $lines += "Action:          Synced '$ProfileName' and applied it to $activeMonitorLabel."
+    $lines += "Note:            PowerToys FancyZones reloads automatically; if zones don't update"
+    $lines += "                 immediately, restart PowerToys from the system tray."
+}
+
+if ($issues.Count -gt 0) {
+    $lines += ""
+    $lines += "Issues found:"
+    foreach ($iss in $issues) {
+        $lines += "  - $iss"
+    }
+    $lines += ""
+    $lines += "Fix: Click 'Sync AHK-Managed Profile' (or set columns-percentage to"
+    $lines += "     [$expLeftPct, $expCenterPct, $expRightPct] and show-spacing=false)."
+}
+
+$report = $lines -join "`r`n"
+if ($OutFile) {
+    $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+    [System.IO.File]::WriteAllText($OutFile, $report, $utf8NoBom)
+} else {
+    Write-Output $report
+}
