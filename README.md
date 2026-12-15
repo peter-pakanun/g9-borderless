@@ -51,14 +51,22 @@ You can also run the checker/sync directly from PowerShell:
 
 ## Configuration
 
-The target region in `borderless_toggle.ahk` is the single source of truth for both borderless snapping and FancyZones syncing:
+The target size and centering mode in `borderless_toggle.ahk` are the single source of truth for both borderless snapping and FancyZones syncing:
 
 ```ahk
-TARGET_X := 840
-TARGET_Y := 0
 TARGET_W := 3440
 TARGET_H := 1440
+
+; "monitor"  = keep PoE 2 dead-center on the physical curved G9 (taskbar trims its side zone)
+; "workarea" = center PoE 2 inside WorkingArea (keeps left & right side zones equal width)
+CENTER_MODE := "monitor"
 ```
+
+### Left / Right Vertical Taskbar Support
+Instead of relying on Windows' flaky auto-hide taskbar, you can dock a vertical taskbar on the **Left** or **Right** edge (e.g., via Windhawk's *Vertical Taskbar for Windows 11*, ExplorerPatcher, or StartAllBack):
+- **OBS:** Needs **zero changes** — Game Capture and Window Capture capture PoE 2 / Browser at `3440×1440` regardless of X position.
+- **Window Helper (`borderless_toggle.ahk`):** Automatically reads your DPI-aware `WorkingArea` and positions PoE 2 according to `CENTER_MODE` (`"monitor"` keeps it dead-center on the curved G9 at `X=840`; `"workarea"` equalizes left/right side panels).
+- **FancyZones (`fancyzones_manager.ps1`):** Automatically detects the Left/Right taskbar width from `WorkingArea` and recalculates the 3-column FancyZones grid percentages when you press **`Ctrl + Alt + Shift + F` → `Sync AHK-Managed Profile`**.
 
 ## Build (Single-File Packed EXE)
 

@@ -3,10 +3,11 @@ param(
     [ValidateSet("Check", "Sync")]
     [string]$Action = "Check",
 
-    [int]$TargetX = 840,
-    [int]$TargetY = 0,
     [int]$TargetW = 3440,
     [int]$TargetH = 1440,
+
+    [ValidateSet("monitor", "workarea")]
+    [string]$CenterMode = "monitor",
 
     [string]$ProfileName = "PoE2 21.5:9 (AHK Managed)",
     [string]$ProfileUuid = "{706F6532-2159-4148-8B00-000000003440}",
@@ -15,7 +16,7 @@ param(
 
 $ErrorActionPreference = "Stop"
 
-# Ensure Per-Monitor V2 DPI awareness so screen bounds are in physical pixels
+# Ensure Per-Monitor V2 DPI awareness so screen bounds and working area are in physical pixels
 Add-Type @"
 using System;
 using System.Runtime.InteropServices;
@@ -28,10 +29,44 @@ public class FzDpiHelper {
 Add-Type -AssemblyName System.Windows.Forms
 
 $primary = [System.Windows.Forms.Screen]::PrimaryScreen
-$screenW = $primary.Bounds.Width
-$screenH = $primary.Bounds.Height
+$bounds = $primary.Bounds
+$work = $primary.WorkingArea
+
+$screenW = $bounds.Width
+$screenH = $bounds.Height
+$workL = $work.X
+$workT = $work.Y
+$workW = $work.Width
+$workH = $work.Height
+$workR = $workL + $workW
+
 $dpi = [FzDpiHelper]::GetDpiForSystem()
 $dpiPct = [math]::Round($dpi / 96.0 * 100)
+
+# Detect docked taskbar edge and size from Bounds vs WorkingArea
+$tbLeft = $work.X - $bounds.X
+$tbRight = ($bounds.X + $bounds.Width) - ($work.X + $work.Width)
+$tbTop = $work.Y - $bounds.Y
+$tbBottom = ($bounds.Y + $bounds.Height) - ($work.Y + $work.Height)
+
+$tbParts = @()
+if ($tbLeft -gt 0)   { $tbParts += "Left (${tbLeft}px)" }
+if ($tbRight -gt 0)  { $tbParts += "Right (${tbRight}px)" }
+if ($tbTop -gt 0)    { $tbParts += "Top (${tbTop}px)" }
+if ($tbBottom -gt 0) { $tbParts += "Bottom (${tbBottom}px)" }
+$taskbarDesc = if ($tbParts.Count -gt 0) { $tbParts -join ", " } else { "None / Auto-hide" }
+
+# Compute target window X/Y according to CenterMode
+if ($CenterMode -eq "workarea") {
+    $TargetX = $workL + [int][math]::Round(($workW - $TargetW) / 2.0)
+} else {
+    $TargetX = $bounds.X + [int][math]::Round(($screenW - $TargetW) / 2.0)
+}
+$TargetY = $bounds.Y
+
+# Clamp inside WorkingArea horizontally if taskbar is unusually wide
+if ($TargetX -lt $workL) { $TargetX = $workL }
+if (($TargetX + $TargetW) -gt $workR) { $TargetX = $workR - $TargetW }
 
 $fzDir = Join-Path $env:LocalAppData "Microsoft\PowerToys\FancyZones"
 $customPath = Join-Path $fzDir "custom-layouts.json"
@@ -55,23 +90,23 @@ function Write-JsonNoBom([string]$path, $obj) {
     [System.IO.File]::WriteAllText($path, $json, $utf8NoBom)
 }
 
-# Compute expected 3-column FancyZones grid percentages (10,000-unit scale)
-$leftPx = $TargetX
+# PowerToys FancyZones divides WorkingArea (excluding docked taskbar), not full Bounds
+$leftPx = $TargetX - $workL
 $centerPx = $TargetW
-$rightPx = $screenW - $TargetX - $TargetW
+$rightPx = $workR - ($TargetX + $TargetW)
 
 if ($leftPx -lt 0 -or $rightPx -lt 0 -or $centerPx -le 0) {
-    Write-Output "ERROR: Target region (X=$TargetX, W=$TargetW) does not fit inside ${screenW}x${screenH}."
+    Write-Output "ERROR: Target region (X=$TargetX, W=$TargetW) does not fit inside WorkingArea (X=$workL, W=$workW)."
     exit 1
 }
 
-$expLeftPct = [int][math]::Round($leftPx / $screenW * 10000.0)
-$expRightPct = [int][math]::Round($rightPx / $screenW * 10000.0)
+$expLeftPct = [int][math]::Round($leftPx / $workW * 10000.0)
+$expRightPct = [int][math]::Round($rightPx / $workW * 10000.0)
 $expCenterPct = 10000 - $expLeftPct - $expRightPct
 
-$expLeftActualPx = [int][math]::Round($screenW * $expLeftPct / 10000.0)
-$expCenterActualPx = [int][math]::Round($screenW * $expCenterPct / 10000.0)
-$expRightActualPx = [int][math]::Round($screenW * $expRightPct / 10000.0)
+$expLeftActualPx = [int][math]::Round($workW * $expLeftPct / 10000.0)
+$expCenterActualPx = [int][math]::Round($workW * $expCenterPct / 10000.0)
+$expRightActualPx = [int][math]::Round($workW * $expRightPct / 10000.0)
 
 # Determine active virtual desktop and primary monitor identifier
 $vdObj = Read-JsonFile $vdPath
@@ -79,15 +114,11 @@ $activeVd = if ($vdObj) { $vdObj.'last-used-virtual-desktop' } else { $null }
 
 $editorObj = Read-JsonFile $editorPath
 $primaryMonitorId = $null
-$primaryMonitorInstance = $null
-$primaryMonitorSerial = $null
 if ($editorObj -and $editorObj.monitors) {
     $sel = $editorObj.monitors | Where-Object { $_.'is-selected' -eq $true } | Select-Object -First 1
     if (-not $sel) { $sel = $editorObj.monitors | Select-Object -First 1 }
     if ($sel) {
         $primaryMonitorId = $sel.monitor
-        $primaryMonitorInstance = $sel.'monitor-instance-id'
-        $primaryMonitorSerial = $sel.'monitor-serial-number'
     }
 }
 
@@ -100,21 +131,18 @@ if (-not $appliedObj -or -not $customObj) {
 }
 
 function Find-ActiveAppliedEntry($appliedList) {
-    # 1. Exact match on monitor + virtual desktop
     if ($primaryMonitorId -and $activeVd) {
         $m = $appliedList | Where-Object {
             $_.device.monitor -eq $primaryMonitorId -and $_.device.'virtual-desktop' -eq $activeVd
         } | Select-Object -First 1
         if ($m) { return $m }
     }
-    # 2. Match on monitor-number 1 + active virtual desktop
     if ($activeVd) {
         $m = $appliedList | Where-Object {
             $_.device.'monitor-number' -eq 1 -and $_.device.'virtual-desktop' -eq $activeVd
         } | Select-Object -First 1
         if ($m) { return $m }
     }
-    # 3. Fallback to first entry matching primaryMonitorId or monitor-number 1
     if ($primaryMonitorId) {
         $m = $appliedList | Where-Object { $_.device.monitor -eq $primaryMonitorId } | Select-Object -First 1
         if ($m) { return $m }
@@ -123,7 +151,6 @@ function Find-ActiveAppliedEntry($appliedList) {
 }
 
 if ($Action -eq "Sync") {
-    # One-time safety backup before modifying PowerToys files
     foreach ($p in @($customPath, $appliedPath)) {
         $bak = "$p.bak"
         if (-not (Test-Path $bak)) {
@@ -131,7 +158,6 @@ if ($Action -eq "Sync") {
         }
     }
 
-    # Build the AHK-managed 3-column grid layout
     $managedLayout = [ordered]@{
         uuid = $ProfileUuid
         name = $ProfileName
@@ -148,7 +174,6 @@ if ($Action -eq "Sync") {
         }
     }
 
-    # Upsert into custom-layouts.json without disturbing user layouts
     $newCustomList = New-Object System.Collections.ArrayList
     $replaced = $false
     foreach ($layout in @($customObj.'custom-layouts')) {
@@ -166,7 +191,6 @@ if ($Action -eq "Sync") {
     $outCustom = [ordered]@{ 'custom-layouts' = @($newCustomList.ToArray()) }
     Write-JsonNoBom $customPath $outCustom
 
-    # Update active monitor + virtual desktop in applied-layouts.json
     $activeEntry = Find-ActiveAppliedEntry @($appliedObj.'applied-layouts')
     if (-not $activeEntry) {
         Write-Output "ERROR: Could not find an active monitor entry in applied-layouts.json."
@@ -181,7 +205,6 @@ if ($Action -eq "Sync") {
 
     Write-JsonNoBom $appliedPath $appliedObj
 
-    # Re-read for post-sync verification report
     $appliedObj = Read-JsonFile $appliedPath
     $customObj = Read-JsonFile $customPath
 }
@@ -203,6 +226,10 @@ $currentColsLine = "N/A (not a 3-column custom grid)"
 $currentPxLine = "N/A"
 $deltaLine = ""
 
+if ($tbTop -gt 0 -or $tbBottom -gt 0) {
+    [void]$issues.Add("Horizontal taskbar detected ($taskbarDesc) -> WorkArea height is ${workH}px (< ${TargetH}px). Move taskbar to Left/Right or enable auto-hide for full 1440p height.")
+}
+
 if (-not $matchedCustom) {
     [void]$issues.Add("Active layout is not a custom layout (currently: $activeName).")
 } elseif ($matchedCustom.type -ne "grid") {
@@ -213,9 +240,9 @@ if (-not $matchedCustom) {
     if ($cols.Count -ne 3) {
         [void]$issues.Add("Expected 3 columns (Left | PoE2 | Right), found $($cols.Count).")
     } else {
-        $cLeftPx = [int][math]::Round($screenW * $cols[0] / 10000.0)
-        $cCenterPx = [int][math]::Round($screenW * $cols[1] / 10000.0)
-        $cRightPx = [int][math]::Round($screenW * $cols[2] / 10000.0)
+        $cLeftPx = [int][math]::Round($workW * $cols[0] / 10000.0)
+        $cCenterPx = [int][math]::Round($workW * $cols[1] / 10000.0)
+        $cRightPx = [int][math]::Round($workW * $cols[2] / 10000.0)
 
         $currentColsLine = "$($cols[0]) | $($cols[1]) | $($cols[2])  (sum=$($cols[0]+$cols[1]+$cols[2]))"
         $currentPxLine = "$cLeftPx | $cCenterPx | $cRightPx px"
@@ -227,7 +254,7 @@ if (-not $matchedCustom) {
         if ([math]::Abs($dLeft) -gt 1 -or [math]::Abs($dCenter) -gt 1 -or [math]::Abs($dRight) -gt 1) {
             $signC = if ($dCenter -ge 0) { "+$dCenter" } else { "$dCenter" }
             $barHint = if ($dCenter -gt 0) { " (~$([math]::Round($dCenter / 2.0, 1)) px black bar per side)" } else { " (crops PoE2 width)" }
-            [void]$issues.Add("Center zone is ${cCenterPx}px instead of ${centerPx}px ($signC px)$barHint.")
+            [void]$issues.Add("Zone mismatch vs WorkingArea (${workW}px): Left ${cLeftPx}px (want ${leftPx}px), Center ${cCenterPx}px (want ${centerPx}px, $signC px$barHint), Right ${cRightPx}px (want ${rightPx}px).")
             $deltaLine = "Delta vs target: Left $($dLeft)px | Center $($signC)px | Right $($dRight)px"
         }
     }
@@ -250,8 +277,11 @@ $lines = @(
     "Result:          $status"
     ""
     "Monitor:         $activeMonitorLabel (${screenW}x${screenH} physical, ${dpiPct}% DPI)"
+    "Working Area:    ${workW}x${workH} @ X=${workL}, Y=${workT}"
+    "Taskbar:         $taskbarDesc"
+    "Center Mode:     $CenterMode"
     "PoE2 Target:     ${TargetW}x${TargetH} @ X=${TargetX}, Y=${TargetY}  (exact 21.5:9 -> ${streamW}x1080 stream)"
-    "Target Zones:    ${expLeftActualPx} | ${expCenterActualPx} | ${expRightActualPx} px"
+    "Target Zones:    ${expLeftActualPx} | ${expCenterActualPx} | ${expRightActualPx} px  (within WorkingArea)"
     "Target Grid %:   ${expLeftPct} | ${expCenterPct} | ${expRightPct}  (show-spacing: false)"
     ""
     "Active Layout:   $activeName"

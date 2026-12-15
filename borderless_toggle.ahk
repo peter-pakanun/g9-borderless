@@ -7,12 +7,16 @@
 DllCall("SetThreadDpiAwarenessContext", "ptr", -4, "ptr")
 
 ; --- Configuration (Physical Pixels on 5120x1440) ---
-; Exact 21.5:9 (3440x1440) centered for Path of Exile 2 (no letterbox/pillarbox).
+; Exact 21.5:9 (3440x1440) for Path of Exile 2 (no letterbox/pillarbox).
 ; Scales cleanly 4:3 (0.75x) down to 2580x1080 for streaming/encoding.
-TARGET_X := 840
-TARGET_Y := 0
+; X position is computed dynamically so Left/Right docked taskbars work automatically.
 TARGET_W := 3440
 TARGET_H := 1440
+
+; Centering mode when a Left/Right taskbar is docked:
+;   "monitor"  = keep PoE 2 dead-center on the physical curved G9 (taskbar trims its side zone)
+;   "workarea" = center PoE 2 inside WorkingArea (keeps left & right side zones equal width)
+CENTER_MODE := "monitor"
 
 ; AHK-managed PowerToys FancyZones profile (single source of truth)
 MANAGED_PROFILE_NAME := "PoE2 21.5:9 (AHK Managed)"
@@ -229,14 +233,41 @@ ToggleAutoStart() {
 }
 
 ; ============================================================================
-; Borderless Toggle (DPI-Aware Physical Pixels)
+; Borderless Toggle (DPI-Aware Physical Pixels, Left/Right Taskbar Aware)
 ; ============================================================================
 
+GetTargetRect() {
+    global TARGET_W, TARGET_H, CENTER_MODE
+
+    DllCall("SetThreadDpiAwarenessContext", "ptr", -4, "ptr")
+    prim := MonitorGetPrimary()
+    MonitorGet(prim, &monL, &monT, &monR, &monB)
+    MonitorGetWorkArea(prim, &workL, &workT, &workR, &workB)
+
+    monW := monR - monL
+    workW := workR - workL
+
+    if (CENTER_MODE = "workarea") {
+        x := workL + Round((workW - TARGET_W) / 2)
+    } else {
+        x := monL + Round((monW - TARGET_W) / 2)
+    }
+
+    ; Clamp horizontally inside WorkingArea so a wide Left/Right taskbar never overlaps PoE 2
+    if (x < workL)
+        x := workL
+    if (x + TARGET_W > workR)
+        x := workR - TARGET_W
+
+    return { x: x, y: monT, w: TARGET_W, h: TARGET_H }
+}
+
 ToggleBorderless() {
-    global SavedWindows, TARGET_X, TARGET_Y, TARGET_W, TARGET_H
+    global SavedWindows
 
     ; Re-assert Per-Monitor V2 DPI awareness on this hotkey thread
     DllCall("SetThreadDpiAwarenessContext", "ptr", -4, "ptr")
+    target := GetTargetRect()
 
     hwnd := WinExist("A")
     if !hwnd
@@ -302,10 +333,10 @@ ToggleBorderless() {
 
     ; Snap to target region in physical pixels
     DllCall("SetWindowPos", "ptr", hwnd, "ptr", 0
-        , "int", TARGET_X, "int", TARGET_Y, "int", TARGET_W, "int", TARGET_H
+        , "int", target.x, "int", target.y, "int", target.w, "int", target.h
         , "uint", SWP_FLAGS)
 
-    ShowNotice("Borderless ON (" TARGET_W "x" TARGET_H " @ X=" TARGET_X ")")
+    ShowNotice("Borderless ON (" target.w "x" target.h " @ X=" target.x ")")
 }
 
 ; ============================================================================
@@ -313,7 +344,7 @@ ToggleBorderless() {
 ; ============================================================================
 
 RunFancyZonesManager(action) {
-    global TARGET_X, TARGET_Y, TARGET_W, TARGET_H, MANAGED_PROFILE_NAME, MANAGED_PROFILE_UUID
+    global TARGET_W, TARGET_H, CENTER_MODE, MANAGED_PROFILE_NAME, MANAGED_PROFILE_UUID
 
     isTempPs := false
     if A_IsCompiled {
@@ -329,10 +360,9 @@ RunFancyZonesManager(action) {
     tmpFile := A_Temp "\poe2_fz_status_" A_TickCount ".txt"
     cmd := 'powershell.exe -NoProfile -ExecutionPolicy Bypass -File "' psScript '"'
         . ' -Action ' action
-        . ' -TargetX ' TARGET_X
-        . ' -TargetY ' TARGET_Y
         . ' -TargetW ' TARGET_W
         . ' -TargetH ' TARGET_H
+        . ' -CenterMode ' CENTER_MODE
         . ' -ProfileName "' MANAGED_PROFILE_NAME '"'
         . ' -ProfileUuid "' MANAGED_PROFILE_UUID '"'
         . ' -OutFile "' tmpFile '"'
