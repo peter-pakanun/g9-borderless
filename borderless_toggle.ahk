@@ -42,6 +42,7 @@ global RegHkFancyZones := ""
 ; --- Runtime State ---
 global SavedWindows := Map()
 global AutoStagedHwnds := Map()
+global PendingAutoStage := Map()
 global StatusGui := ""
 global StatusEdit := ""
 global SettingsGui := ""
@@ -1219,14 +1220,9 @@ GetTargetRect() {
     return { x: x, y: monT, w: TARGET_W, h: TARGET_H }
 }
 
-MaybeAutoStageWindow(hwnd) {
-    global AutoStageEnabled, AutoStageApps, AutoStagedHwnds, SavedWindows
-
+IsAutoStageProcess(hwnd) {
+    global AutoStageEnabled, AutoStageApps
     if (!AutoStageEnabled || AutoStageApps = "")
-        return false
-    if (AutoStagedHwnds.Has(hwnd) || SavedWindows.Has(hwnd))
-        return false
-    if !IsSwitchableAppWindow(hwnd)
         return false
 
     procName := ""
@@ -1234,20 +1230,103 @@ MaybeAutoStageWindow(hwnd) {
     if (procName = "")
         return false
 
-    matched := false
     for rawItem in StrSplit(AutoStageApps, ",") {
         item := Trim(rawItem)
-        if (item != "" && StrLower(item) = StrLower(procName)) {
-            matched := true
-            break
-        }
+        if (item != "" && StrLower(item) = StrLower(procName))
+            return true
     }
-    if !matched
+    return false
+}
+
+MaybeAutoStageWindow(hwnd) {
+    global AutoStagedHwnds, SavedWindows, PendingAutoStage
+
+    if (AutoStagedHwnds.Has(hwnd) || SavedWindows.Has(hwnd) || PendingAutoStage.Has(hwnd))
+        return false
+    if !IsAutoStageProcess(hwnd)
         return false
 
-    AutoStagedHwnds[hwnd] := true
-    ApplyBorderlessToWindow(hwnd, "Auto-Staged")
-    return true
+    ; Some apps (e.g. Firefox/Zen Gecko windows) fire foreground before setting title or
+    ; restoring session bounds. Retry briefly until the window is ready, then verify settle.
+    if IsSwitchableAppWindow(hwnd) {
+        ApplyBorderlessToWindow(hwnd, "Auto-Staged")
+        ScheduleAutoStageVerify(hwnd, 600)
+        return true
+    }
+
+    PendingAutoStage[hwnd] := 1
+    SetTimer(() => RetryPendingAutoStage(hwnd), -200)
+    return false
+}
+
+RetryPendingAutoStage(hwnd) {
+    global PendingAutoStage, AutoStagedHwnds, SavedWindows
+
+    if !PendingAutoStage.Has(hwnd)
+        return
+
+    if (!DllCall("IsWindow", "ptr", hwnd) || AutoStagedHwnds.Has(hwnd) || SavedWindows.Has(hwnd)) {
+        PendingAutoStage.Delete(hwnd)
+        return
+    }
+
+    if IsSwitchableAppWindow(hwnd) {
+        PendingAutoStage.Delete(hwnd)
+        ApplyBorderlessToWindow(hwnd, "Auto-Staged")
+        ScheduleAutoStageVerify(hwnd, 600)
+        return
+    }
+
+    attempts := PendingAutoStage[hwnd]
+    if (attempts >= 12) { ; ~2.4s max wait
+        PendingAutoStage.Delete(hwnd)
+        return
+    }
+    PendingAutoStage[hwnd] := attempts + 1
+    SetTimer(() => RetryPendingAutoStage(hwnd), -200)
+}
+
+ScheduleAutoStageVerify(hwnd, delayMs := 600) {
+    SetTimer(() => VerifyAutoStagedWindow(hwnd), -delayMs)
+}
+
+VerifyAutoStagedWindow(hwnd) {
+    global SavedWindows
+
+    ; Only enforce if the window is still open and user didn't manually restore it via F13
+    if (!SavedWindows.Has(hwnd) || !DllCall("IsWindow", "ptr", hwnd))
+        return
+
+    DllCall("SetThreadDpiAwarenessContext", "ptr", -4, "ptr")
+    target := GetTargetRect()
+
+    rect := Buffer(16, 0)
+    if !DllCall("GetWindowRect", "ptr", hwnd, "ptr", rect)
+        return
+    curX := NumGet(rect, 0, "int")
+    curY := NumGet(rect, 4, "int")
+    curW := NumGet(rect, 8, "int") - curX
+    curH := NumGet(rect, 12, "int") - curY
+
+    getLong := A_PtrSize = 8 ? "GetWindowLongPtr" : "GetWindowLong"
+    setLong := A_PtrSize = 8 ? "SetWindowLongPtr" : "SetWindowLong"
+    style := DllCall(getLong, "ptr", hwnd, "int", -16, "ptr")
+
+    needsStyle := (style & 0x00CF0000) != 0
+    needsPos := (curX != target.x || curY != target.y || curW != target.w || curH != target.h)
+
+    if (needsStyle || needsPos) {
+        if (WinGetMinMax(hwnd) = 1)
+            WinRestore(hwnd)
+        if needsStyle {
+            exStyle := DllCall(getLong, "ptr", hwnd, "int", -20, "ptr")
+            DllCall(setLong, "ptr", hwnd, "int", -16, "ptr", style & ~0x00CF0000, "ptr")
+            DllCall(setLong, "ptr", hwnd, "int", -20, "ptr", exStyle & ~0x00020201, "ptr")
+        }
+        DllCall("SetWindowPos", "ptr", hwnd, "ptr", 0
+            , "int", target.x, "int", target.y, "int", target.w, "int", target.h
+            , "uint", 0x0064)
+    }
 }
 
 ToggleBorderless() {
