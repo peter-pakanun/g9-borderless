@@ -54,6 +54,10 @@ global LastFocusInStage := false
 global StageCycleActive := false
 global StageCycleList := []
 global StageCycleIdx := 1
+global StageHoverIdx := 0
+global SwitcherMouseOriginX := 0
+global SwitcherMouseOriginY := 0
+global SwitcherMouseMoved := false
 global SwitcherGui := ""
 global SwitcherCards := []
 global SwitcherThumbs := []
@@ -752,12 +756,27 @@ SelectAndCommitStageCard(idx, *) {
 }
 
 OnSwitcherMouseMove(wParam, lParam, msg, hwnd) {
-    global StageCycleActive, StageCycleIdx, SwitcherCtrlToIdx
+    global StageCycleActive, StageHoverIdx, SwitcherCtrlToIdx
+    global SwitcherMouseOriginX, SwitcherMouseOriginY, SwitcherMouseMoved
+
     if !StageCycleActive
         return
+
+    ; Ignore tiny mouse drift (< 12 px) after opening the switcher
+    if !SwitcherMouseMoved {
+        pt := Buffer(8, 0)
+        DllCall("GetCursorPos", "ptr", pt)
+        dx := Abs(NumGet(pt, 0, "int") - SwitcherMouseOriginX)
+        dy := Abs(NumGet(pt, 4, "int") - SwitcherMouseOriginY)
+        if (dx < 12 && dy < 12)
+            return
+        SwitcherMouseMoved := true
+    }
+
+    ; Mouse hover only updates the title/surface highlight, keeping Alt+Tab ring selection separate
     idx := SwitcherCtrlToIdx.Get(hwnd, 0)
-    if (idx && idx != StageCycleIdx) {
-        StageCycleIdx := idx
+    if (idx != StageHoverIdx) {
+        StageHoverIdx := idx
         UpdateStageSwitcherSelection()
     }
 }
@@ -771,11 +790,20 @@ ApplyWin11RoundedCorners(hwnd) {
 
 ShowStageSwitcherHud() {
     global SwitcherGui, SwitcherCards, SwitcherThumbs, SwitcherCtrlToIdx, StageCycleList, StageCycleIdx
+    global StageHoverIdx, SwitcherMouseOriginX, SwitcherMouseOriginY, SwitcherMouseMoved
     global PreviewSize, HkGlobal, AccentTextHex, AccentBorderHex
 
     DllCall("SetThreadDpiAwarenessContext", "ptr", -4, "ptr")
     target := GetTargetRect()
     HideStageSwitcherHud()
+
+    ; Snapshot initial cursor position so small mouse drift doesn't trigger hover
+    pt := Buffer(8, 0)
+    DllCall("GetCursorPos", "ptr", pt)
+    SwitcherMouseOriginX := NumGet(pt, 0, "int")
+    SwitcherMouseOriginY := NumGet(pt, 4, "int")
+    SwitcherMouseMoved := false
+    StageHoverIdx := 0
 
     ; "Normal" matches Windows 11 native Alt+Tab card scale; "Compact" is denser
     if (PreviewSize = "Compact") {
@@ -930,20 +958,32 @@ RegisterCardThumbnail(destHwnd, srcHwnd, slotHwnd) {
 }
 
 UpdateStageSwitcherSelection() {
-    global SwitcherCards, StageCycleIdx, AccentTextHex, AccentBorderHex
+    global SwitcherCards, StageCycleIdx, StageHoverIdx, AccentTextHex, AccentBorderHex
     for i, card in SwitcherCards {
         isSel := (i = StageCycleIdx)
-        card.border.Opt("+Background" (isSel ? AccentBorderHex : "2B3142"))
+        isHover := (i = StageHoverIdx)
+
+        ; Alt+Tab controls the selection ring; mouse hover independently highlights card surface/title
+        borderBg := isSel ? AccentBorderHex : "2B3142"
+        innerBg := isHover ? "2A3142" : "1F2430"
+        titleFg := isHover ? "FFFFFF" : (isSel ? AccentTextHex : "D8DEE9")
+
+        card.border.Opt("+Background" borderBg)
+        card.inner.Opt("+Background" innerBg)
+        card.title.Opt("+Background" innerBg)
+        card.title.SetFont(card.titleFont " Bold c" titleFg, "Segoe UI")
+
         card.border.Redraw()
         card.inner.Redraw()
-        card.title.SetFont(card.titleFont " Bold c" (isSel ? AccentTextHex : "D8DEE9"), "Segoe UI")
         card.title.Redraw()
         card.slot.Redraw()
     }
 }
 
 HideStageSwitcherHud() {
-    global SwitcherGui, SwitcherCards, SwitcherThumbs, SwitcherCtrlToIdx
+    global SwitcherGui, SwitcherCards, SwitcherThumbs, SwitcherCtrlToIdx, StageHoverIdx, SwitcherMouseMoved
+    StageHoverIdx := 0
+    SwitcherMouseMoved := false
     for hThumb in SwitcherThumbs {
         try DllCall("dwmapi\DwmUnregisterThumbnail", "ptr", hThumb)
     }
