@@ -28,6 +28,8 @@ CONFLICT_MENU_LABEL := "Overwrite Auto-Start to Current Mode"
 global CENTER_MODE := "monitor"          ; "monitor" | "workarea"
 global StageAltTabEnabled := true
 global PreviewSize := "Normal"           ; "Normal" | "Compact"
+global AutoStageEnabled := true
+global AutoStageApps := "PathOfExileSteam.exe, PathOfExile.exe"
 global HkBorderless := "F13"
 global HkGlobal := "F14"
 global HkFancyZones := "^+!f"
@@ -39,6 +41,7 @@ global RegHkFancyZones := ""
 
 ; --- Runtime State ---
 global SavedWindows := Map()
+global AutoStagedHwnds := Map()
 global StatusGui := ""
 global StatusEdit := ""
 global SettingsGui := ""
@@ -138,6 +141,7 @@ RebuildTrayMenu() {
 
 LoadSettings() {
     global SETTINGS_INI, CENTER_MODE, StageAltTabEnabled, PreviewSize
+    global AutoStageEnabled, AutoStageApps
     global HkBorderless, HkGlobal, HkFancyZones
 
     if !FileExist(SETTINGS_INI)
@@ -146,6 +150,8 @@ LoadSettings() {
     CENTER_MODE        := IniRead(SETTINGS_INI, "General", "CenterMode", CENTER_MODE)
     StageAltTabEnabled := IniRead(SETTINGS_INI, "General", "MainStageAltTab", "1") = "1"
     PreviewSize        := IniRead(SETTINGS_INI, "General", "PreviewSize", PreviewSize)
+    AutoStageEnabled   := IniRead(SETTINGS_INI, "AutoStage", "Enabled", "1") = "1"
+    AutoStageApps      := IniRead(SETTINGS_INI, "AutoStage", "Apps", AutoStageApps)
     HkBorderless       := IniRead(SETTINGS_INI, "Hotkeys", "Borderless", HkBorderless)
     HkGlobal           := IniRead(SETTINGS_INI, "Hotkeys", "Global", HkGlobal)
     HkFancyZones       := IniRead(SETTINGS_INI, "Hotkeys", "FancyZones", HkFancyZones)
@@ -158,6 +164,7 @@ LoadSettings() {
 
 SaveSettings() {
     global SETTINGS_DIR, SETTINGS_INI, CENTER_MODE, StageAltTabEnabled, PreviewSize
+    global AutoStageEnabled, AutoStageApps
     global HkBorderless, HkGlobal, HkFancyZones
 
     if !DirExist(SETTINGS_DIR)
@@ -166,6 +173,8 @@ SaveSettings() {
     IniWrite(CENTER_MODE, SETTINGS_INI, "General", "CenterMode")
     IniWrite(StageAltTabEnabled ? "1" : "0", SETTINGS_INI, "General", "MainStageAltTab")
     IniWrite(PreviewSize, SETTINGS_INI, "General", "PreviewSize")
+    IniWrite(AutoStageEnabled ? "1" : "0", SETTINGS_INI, "AutoStage", "Enabled")
+    IniWrite(AutoStageApps, SETTINGS_INI, "AutoStage", "Apps")
     IniWrite(HkBorderless, SETTINGS_INI, "Hotkeys", "Borderless")
     IniWrite(HkGlobal, SETTINGS_INI, "Hotkeys", "Global")
     IniWrite(HkFancyZones, SETTINGS_INI, "Hotkeys", "FancyZones")
@@ -297,6 +306,7 @@ GetHotkeyChoices() {
 
 ShowSettingsGui() {
     global SettingsGui, StageAltTabEnabled, PreviewSize, CENTER_MODE
+    global AutoStageEnabled, AutoStageApps
     global HkBorderless, HkGlobal, HkFancyZones
 
     if IsObject(SettingsGui) {
@@ -334,9 +344,21 @@ ShowSettingsGui() {
     SettingsGui.AddText("x30 y+10 w135 +0x200", "Taskbar Center Mode:")
     ddlCenter := SettingsGui.AddDropDownList("x+8 yp-2 w225 Choose" (CENTER_MODE = "monitor" ? 1 : 2), ["Monitor Center (Curved G9)", "Working Area (Equal Sidebars)"])
 
-    ; --- Hotkeys ---
+    ; --- Auto-Stage on Launch ---
     gbBeh.GetPos(&bx, &by, &bw, &bh)
-    hkTop := by + bh + 14
+    asTop := by + bh + 14
+
+    SettingsGui.SetFont("s9 Bold", "Segoe UI")
+    gbAutoStage := SettingsGui.AddGroupBox("x16 y" asTop " w476 h92", "Auto-Stage on Launch")
+    SettingsGui.SetFont("s9 Norm", "Segoe UI")
+
+    cbAutoStage := SettingsGui.AddCheckbox("x30 y" (asTop + 24) " Checked" (AutoStageEnabled ? 1 : 0), "Auto-apply Borderless Main Stage when listed apps launch")
+    SettingsGui.AddText("x30 y+12 w115 +0x200", "Process names:")
+    edAutoApps := SettingsGui.AddEdit("x+8 yp-2 w325", AutoStageApps)
+
+    ; --- Hotkeys ---
+    gbAutoStage.GetPos(&ax, &ay, &aw, &ah)
+    hkTop := ay + ah + 14
 
     SettingsGui.SetFont("s9 Bold", "Segoe UI")
     gbHk := SettingsGui.AddGroupBox("x16 y" hkTop " w476 h138", "Hotkeys (Modifiers + Key)")
@@ -352,7 +374,7 @@ ShowSettingsGui() {
     btnSave := SettingsGui.AddButton("x16 y" (hy + hh + 14) " w130 h30 Default", "Save && Apply")
     btnCancel := SettingsGui.AddButton("x+10 yp w90 h30", "Cancel")
 
-    btnSave.OnEvent("Click", (*) => ApplySettingsFromGui(cbStage, cbAuto, ddlSize, ddlCenter, rowB, rowG, rowF))
+    btnSave.OnEvent("Click", (*) => ApplySettingsFromGui(cbStage, cbAuto, ddlSize, ddlCenter, cbAutoStage, edAutoApps, rowB, rowG, rowF))
     btnCancel.OnEvent("Click", (*) => SettingsGui.Destroy())
     SettingsGui.OnEvent("Escape", (*) => SettingsGui.Destroy())
 
@@ -371,8 +393,9 @@ AddHotkeyRow(g, label, currentHk, keyChoices, xPos, yOpt) {
     return { ctrl: cbCtrl, alt: cbAlt, shift: cbShift, win: cbWin, key: cmbKey }
 }
 
-ApplySettingsFromGui(cbStage, cbAuto, ddlSize, ddlCenter, rowB, rowG, rowF) {
+ApplySettingsFromGui(cbStage, cbAuto, ddlSize, ddlCenter, cbAutoStage, edAutoApps, rowB, rowG, rowF) {
     global SettingsGui, StageAltTabEnabled, GlobalOverride, PreviewSize, CENTER_MODE
+    global AutoStageEnabled, AutoStageApps
     global HkBorderless, HkGlobal, HkFancyZones
 
     newB := BuildHotkey(rowB.ctrl.Value, rowB.alt.Value, rowB.shift.Value, rowB.win.Value, rowB.key.Text)
@@ -404,6 +427,8 @@ ApplySettingsFromGui(cbStage, cbAuto, ddlSize, ddlCenter, rowB, rowG, rowF) {
 
     PreviewSize := ddlSize.Text
     CENTER_MODE := (ddlCenter.Value = 1) ? "monitor" : "workarea"
+    AutoStageEnabled := (cbAutoStage.Value = 1)
+    AutoStageApps := Trim(edAutoApps.Value)
     HkBorderless := newB
     HkGlobal := newG
     HkFancyZones := newF
@@ -553,6 +578,10 @@ HandleFocusChange(hwnd) {
     if (cls = "" || cls = "MultitaskingViewFrame" || cls = "TaskListThumbnailWnd"
         || cls = "XamlExplorerHostIslandWindow" || cls = "NotifyIconOverflowWindow"
         || cls = "Windows.UI.Core.CoreWindow")
+        return
+
+    ; Auto-Stage listed apps (e.g. PoE 2) the first time their window takes focus
+    if MaybeAutoStageWindow(hwnd)
         return
 
     nowInStage := IsMainStageWindow(hwnd)
@@ -1190,11 +1219,39 @@ GetTargetRect() {
     return { x: x, y: monT, w: TARGET_W, h: TARGET_H }
 }
 
-ToggleBorderless() {
-    global SavedWindows, GlobalOverride, LastFocusInStage, AccentTextHex
+MaybeAutoStageWindow(hwnd) {
+    global AutoStageEnabled, AutoStageApps, AutoStagedHwnds, SavedWindows
 
-    DllCall("SetThreadDpiAwarenessContext", "ptr", -4, "ptr")
-    target := GetTargetRect()
+    if (!AutoStageEnabled || AutoStageApps = "")
+        return false
+    if (AutoStagedHwnds.Has(hwnd) || SavedWindows.Has(hwnd))
+        return false
+    if !IsSwitchableAppWindow(hwnd)
+        return false
+
+    procName := ""
+    try procName := WinGetProcessName(hwnd)
+    if (procName = "")
+        return false
+
+    matched := false
+    for rawItem in StrSplit(AutoStageApps, ",") {
+        item := Trim(rawItem)
+        if (item != "" && StrLower(item) = StrLower(procName)) {
+            matched := true
+            break
+        }
+    }
+    if !matched
+        return false
+
+    AutoStagedHwnds[hwnd] := true
+    ApplyBorderlessToWindow(hwnd, "Auto-Staged")
+    return true
+}
+
+ToggleBorderless() {
+    global SavedWindows
 
     hwnd := WinExist("A")
     if !hwnd
@@ -1204,6 +1261,38 @@ ToggleBorderless() {
     if (cls = "Progman" || cls = "WorkerW" || cls = "Shell_TrayWnd" || cls = "Shell_SecondaryTrayWnd")
         return
 
+    if SavedWindows.Has(hwnd) {
+        RestoreBorderlessWindow(hwnd)
+        return
+    }
+
+    ApplyBorderlessToWindow(hwnd, "Main Stage ON")
+}
+
+RestoreBorderlessWindow(hwnd) {
+    global SavedWindows
+
+    DllCall("SetThreadDpiAwarenessContext", "ptr", -4, "ptr")
+    GWL_STYLE   := -16
+    GWL_EXSTYLE := -20
+    SWP_FLAGS   := 0x0064
+    setLong := A_PtrSize = 8 ? "SetWindowLongPtr" : "SetWindowLong"
+
+    state := SavedWindows.Delete(hwnd)
+    DllCall(setLong, "ptr", hwnd, "int", GWL_STYLE, "ptr", state.style, "ptr")
+    DllCall(setLong, "ptr", hwnd, "int", GWL_EXSTYLE, "ptr", state.exStyle, "ptr")
+    DllCall("SetWindowPos", "ptr", hwnd, "ptr", 0
+        , "int", state.x, "int", state.y, "int", state.w, "int", state.h
+        , "uint", SWP_FLAGS)
+    ShowModeFlash("Borderless OFF (Restored)", Chr(0xE73F), "94A3B8", 1100)
+}
+
+ApplyBorderlessToWindow(hwnd, labelPrefix := "Main Stage ON") {
+    global SavedWindows, AutoStagedHwnds, GlobalOverride, LastFocusInStage, AccentTextHex
+
+    DllCall("SetThreadDpiAwarenessContext", "ptr", -4, "ptr")
+    target := GetTargetRect()
+
     GWL_STYLE   := -16
     GWL_EXSTYLE := -20
     BORDER_MASK := 0x00CF0000
@@ -1212,17 +1301,6 @@ ToggleBorderless() {
 
     getLong := A_PtrSize = 8 ? "GetWindowLongPtr" : "GetWindowLong"
     setLong := A_PtrSize = 8 ? "SetWindowLongPtr" : "SetWindowLong"
-
-    if SavedWindows.Has(hwnd) {
-        state := SavedWindows.Delete(hwnd)
-        DllCall(setLong, "ptr", hwnd, "int", GWL_STYLE, "ptr", state.style, "ptr")
-        DllCall(setLong, "ptr", hwnd, "int", GWL_EXSTYLE, "ptr", state.exStyle, "ptr")
-        DllCall("SetWindowPos", "ptr", hwnd, "ptr", 0
-            , "int", state.x, "int", state.y, "int", state.w, "int", state.h
-            , "uint", SWP_FLAGS)
-        ShowModeFlash("Borderless OFF (Restored)", Chr(0xE73F), "94A3B8", 1100)
-        return
-    }
 
     if (WinGetMinMax(hwnd) = 1)
         WinRestore(hwnd)
@@ -1245,6 +1323,7 @@ ToggleBorderless() {
         w: origW,
         h: origH
     }
+    AutoStagedHwnds[hwnd] := true
 
     newStyle   := style & ~BORDER_MASK
     newExStyle := exStyle & ~EX_MASK
@@ -1257,7 +1336,7 @@ ToggleBorderless() {
 
     GlobalOverride := false
     LastFocusInStage := true
-    ShowModeFlash("Main Stage ON (" target.w "x" target.h ")", Chr(0xE7F4), AccentTextHex, 1100)
+    ShowModeFlash(labelPrefix " (" target.w "x" target.h ")", Chr(0xE7F4), AccentTextHex, 1100)
 }
 
 ; ============================================================================
