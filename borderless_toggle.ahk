@@ -42,7 +42,8 @@ global StageCycleActive := false
 global StageCycleList := []
 global StageCycleIdx := 1
 global SwitcherGui := ""
-global SwitcherRows := []
+global SwitcherCards := []
+global SwitcherThumbs := []
 global FlashGui := ""
 
 ; --- Tray Icon & Custom-Only Tray Menu ---
@@ -75,12 +76,11 @@ InitAutoStart()
 InitFocusHook()
 
 ; --- Hotkeys ---
-; Ctrl + Alt + B       -> Toggle borderless 3440x1440 on active window
-;                         (Avoids Win+Alt+B which is Windows 11's built-in HDR toggle)
-; Ctrl + Alt + G       -> Toggle Global / Main Stage Alt+Tab override
+; F13                  -> Toggle borderless 3440x1440 Main Stage on active window
+; F14                  -> Toggle Global / Main Stage Alt+Tab mode
 ; Ctrl + Alt + Shift+F -> Open FancyZones Check & Sync window
-^!b::ToggleBorderless()
-^!g::ToggleGlobalStageHotkey()
+F13::ToggleBorderless()
+F14::ToggleGlobalStageHotkey()
 ^+!f::ShowFancyZonesGui("Check")
 
 ; Stage-scoped Alt+Tab (only intercepts when focused inside Main Stage & not in Global mode)
@@ -308,7 +308,8 @@ GetMainStageWindows() {
 StageAltTab(dir := 1) {
     global StageCycleActive, StageCycleList, StageCycleIdx
 
-    if !StageCycleActive {
+    isFirstPress := !StageCycleActive
+    if isFirstPress {
         StageCycleList := GetMainStageWindows()
         if (StageCycleList.Length <= 1) {
             ShowModeFlash("Main Stage (1 window)", Chr(0xE7F4), "FFB830")
@@ -330,7 +331,10 @@ StageAltTab(dir := 1) {
         return
     }
 
-    ShowStageSwitcherHud()
+    if isFirstPress
+        ShowStageSwitcherHud()
+    else
+        UpdateStageSwitcherSelection()
 }
 
 CommitStageAltTab() {
@@ -359,61 +363,178 @@ CancelStageAltTab() {
     HideStageSwitcherHud()
 }
 
+ApplyWin11RoundedCorners(hwnd) {
+    ; DWMWA_WINDOW_CORNER_PREFERENCE (33) = DWMWCP_ROUND (2)
+    pref := 2
+    DllCall("dwmapi\DwmSetWindowAttribute", "ptr", hwnd, "uint", 33, "int*", &pref, "uint", 4)
+    ; DWMWA_USE_IMMERSIVE_DARK_MODE (20) = 1
+    dark := 1
+    DllCall("dwmapi\DwmSetWindowAttribute", "ptr", hwnd, "uint", 20, "int*", &dark, "uint", 4)
+}
+
 ShowStageSwitcherHud() {
-    global SwitcherGui, SwitcherRows, StageCycleList, StageCycleIdx
+    global SwitcherGui, SwitcherCards, SwitcherThumbs, StageCycleList, StageCycleIdx
 
     DllCall("SetThreadDpiAwarenessContext", "ptr", -4, "ptr")
     target := GetTargetRect()
+    HideStageSwitcherHud()
 
-    if IsObject(SwitcherGui) {
-        try SwitcherGui.Destroy()
-    }
-    SwitcherRows := []
+    ; Card dimensions (logical px; DWM thumbnails use physical client coords via MapWindowPoints)
+    maxCols := 4
+    cardW := 320
+    thumbW := 304
+    thumbH := 140
+    titleH := 26
+    pad := 8
+    cardH := titleH + thumbH + pad * 2
+    gap := 14
+    margin := 18
+    headerH := 26
 
-    ; Non-activating, click-through overlay centered in the Main Stage
-    SwitcherGui := Gui("+AlwaysOnTop -Caption +ToolWindow +Border +E0x08000020")
-    SwitcherGui.BackColor := "14161D"
-    SwitcherGui.MarginX := 14
-    SwitcherGui.MarginY := 10
+    count := StageCycleList.Length
+    cols := Min(count, maxCols)
+    rows := Ceil(count / maxCols)
+
+    guiW := margin * 2 + cols * cardW + (cols - 1) * gap
+    guiH := margin * 2 + headerH + 8 + rows * cardH + (rows - 1) * gap
+
+    ; Non-activating, click-through native-style dark switcher
+    SwitcherGui := Gui("+AlwaysOnTop -Caption +ToolWindow +E0x08000020")
+    SwitcherGui.BackColor := "181B24"
+    ApplyWin11RoundedCorners(SwitcherGui.Hwnd)
 
     SwitcherGui.SetFont("s9 Bold cFFB830", "Segoe UI")
-    SwitcherGui.AddText("w440", "MAIN STAGE  (Alt+Tab)")
+    SwitcherGui.AddText("x" margin " y" margin " w" (guiW - margin * 2) " h" headerH " +0x200", "MAIN STAGE  (Alt+Tab  •  F14 Global)")
+
+    SwitcherCards := []
+    SwitcherThumbs := []
 
     for i, hwnd in StageCycleList {
+        col := Mod(i - 1, maxCols)
+        row := (i - 1) // maxCols
+        cx := margin + col * (cardW + gap)
+        cy := margin + headerH + 8 + row * (cardH + gap)
+
         title := ""
         try title := WinGetTitle(hwnd)
-        if (StrLen(title) > 58)
-            title := SubStr(title, 1, 55) "..."
+        if (StrLen(title) > 36)
+            title := SubStr(title, 1, 33) "..."
 
         isSel := (i = StageCycleIdx)
-        if isSel {
-            SwitcherGui.SetFont("s10 Bold c14161D", "Segoe UI")
-            ctrl := SwitcherGui.AddText("w440 BackgroundFFB830 +0x200 h26", "  >  " title)
-        } else {
-            SwitcherGui.SetFont("s10 Norm cD8DEE9", "Segoe UI")
-            ctrl := SwitcherGui.AddText("w440 Background1E222E +0x200 h26", "     " title)
-        }
-        SwitcherRows.Push(ctrl)
+        borderBg := isSel ? "FFB830" : "2B3142"
+        titleFg := isSel ? "FFB830" : "D8DEE9"
+
+        ; Outer border box + inner dark card background
+        borderCtrl := SwitcherGui.AddText("x" cx " y" cy " w" cardW " h" cardH " Background" borderBg)
+        innerCtrl := SwitcherGui.AddText("x" (cx + 3) " y" (cy + 3) " w" (cardW - 6) " h" (cardH - 6) " Background1F2430")
+
+        SwitcherGui.SetFont("s9 Bold c" titleFg, "Segoe UI")
+        titleCtrl := SwitcherGui.AddText("x" (cx + pad) " y" (cy + 5) " w" thumbW " h" titleH " Background1F2430 +0x200", title)
+
+        ; Placeholder defining the exact live thumbnail slot
+        slotCtrl := SwitcherGui.AddText("x" (cx + pad) " y" (cy + titleH + 6) " w" thumbW " h" thumbH " Background11131A")
+
+        SwitcherCards.Push({
+            hwnd: hwnd,
+            border: borderCtrl,
+            inner: innerCtrl,
+            title: titleCtrl,
+            slot: slotCtrl
+        })
     }
 
-    SwitcherGui.Show("AutoSize NoActivate Hide")
-    WinSetTransparent(240, SwitcherGui.Hwnd)
+    SwitcherGui.Show("w" guiW " h" guiH " NoActivate Hide")
 
-    ; Center inside the Main Stage (physical pixels)
+    ; Center inside the Main Stage in physical pixels
     rect := Buffer(16, 0)
     DllCall("GetWindowRect", "ptr", SwitcherGui.Hwnd, "ptr", rect)
-    guiW := NumGet(rect, 8, "int") - NumGet(rect, 0, "int")
-    guiH := NumGet(rect, 12, "int") - NumGet(rect, 4, "int")
-    posX := target.x + Round((target.w - guiW) / 2)
-    posY := target.y + Round((target.h - guiH) / 2)
+    physW := NumGet(rect, 8, "int") - NumGet(rect, 0, "int")
+    physH := NumGet(rect, 12, "int") - NumGet(rect, 4, "int")
+    posX := target.x + Round((target.w - physW) / 2)
+    posY := target.y + Round((target.h - physH) / 2)
 
     DllCall("SetWindowPos", "ptr", SwitcherGui.Hwnd, "ptr", -1
         , "int", posX, "int", posY, "int", 0, "int", 0
         , "uint", 0x0051) ; SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW
+
+    ; Register live hardware-accelerated DWM thumbnails for each Main Stage window
+    for card in SwitcherCards {
+        RegisterCardThumbnail(SwitcherGui.Hwnd, card.hwnd, card.slot.Hwnd)
+    }
+}
+
+RegisterCardThumbnail(destHwnd, srcHwnd, slotHwnd) {
+    global SwitcherThumbs
+
+    hThumb := 0
+    hr := DllCall("dwmapi\DwmRegisterThumbnail", "ptr", destHwnd, "ptr", srcHwnd, "ptr*", &hThumb, "int")
+    if (hr != 0 || !hThumb)
+        return
+
+    SwitcherThumbs.Push(hThumb)
+
+    ; Get exact physical client coordinates of the slot control inside destHwnd
+    slotRect := Buffer(16, 0)
+    DllCall("GetWindowRect", "ptr", slotHwnd, "ptr", slotRect)
+    DllCall("MapWindowPoints", "ptr", 0, "ptr", destHwnd, "ptr", slotRect, "uint", 2)
+
+    dstL := NumGet(slotRect, 0, "int")
+    dstT := NumGet(slotRect, 4, "int")
+    dstR := NumGet(slotRect, 8, "int")
+    dstB := NumGet(slotRect, 12, "int")
+    dstW := dstR - dstL
+    dstH := dstB - dstT
+
+    ; Preserve source window aspect ratio inside the thumbnail slot
+    srcSize := Buffer(8, 0)
+    if (DllCall("dwmapi\DwmQueryThumbnailSourceSize", "ptr", hThumb, "ptr", srcSize, "int") = 0) {
+        srcW := NumGet(srcSize, 0, "int")
+        srcH := NumGet(srcSize, 4, "int")
+        if (srcW > 0 && srcH > 0 && dstW > 0 && dstH > 0) {
+            scale := Min(dstW / srcW, dstH / srcH)
+            fitW := Round(srcW * scale)
+            fitH := Round(srcH * scale)
+            dstL += Round((dstW - fitW) / 2)
+            dstT += Round((dstH - fitH) / 2)
+            dstR := dstL + fitW
+            dstB := dstT + fitH
+        }
+    }
+
+    ; DWM_THUMBNAIL_PROPERTIES is 1-byte packed (45 bytes total):
+    ; 0: dwFlags (UInt), 4: rcDestination (16B), 20: rcSource (16B),
+    ; 36: opacity (UChar), 37: fVisible (Int), 41: fSourceClientAreaOnly (Int)
+    ; DWM_TNP_RECTDESTINATION (0x1) | DWM_TNP_OPACITY (0x4) | DWM_TNP_VISIBLE (0x8) | DWM_TNP_SOURCECLIENTAREAONLY (0x10)
+    props := Buffer(45, 0)
+    NumPut("uint", 0x1D, props, 0)
+    NumPut("int", dstL, "int", dstT, "int", dstR, "int", dstB, props, 4)
+    NumPut("uchar", 255, props, 36)
+    NumPut("int", 1, props, 37)
+    NumPut("int", 0, props, 41)
+
+    DllCall("dwmapi\DwmUpdateThumbnailProperties", "ptr", hThumb, "ptr", props, "int")
+}
+
+UpdateStageSwitcherSelection() {
+    global SwitcherCards, StageCycleIdx
+    for i, card in SwitcherCards {
+        isSel := (i = StageCycleIdx)
+        card.border.Opt("+Background" (isSel ? "FFB830" : "2B3142"))
+        card.border.Redraw()
+        card.inner.Redraw()
+        card.title.SetFont("s9 Bold c" (isSel ? "FFB830" : "D8DEE9"), "Segoe UI")
+        card.title.Redraw()
+        card.slot.Redraw()
+    }
 }
 
 HideStageSwitcherHud() {
-    global SwitcherGui
+    global SwitcherGui, SwitcherCards, SwitcherThumbs
+    for hThumb in SwitcherThumbs {
+        try DllCall("dwmapi\DwmUnregisterThumbnail", "ptr", hThumb)
+    }
+    SwitcherThumbs := []
+    SwitcherCards := []
     if IsObject(SwitcherGui) {
         try SwitcherGui.Destroy()
         SwitcherGui := ""
@@ -431,10 +552,11 @@ ShowModeFlash(label, glyph, accentHex := "60A5FA") {
     }
 
     ; Click-through, non-activating pill banner near top-center of Main Stage
-    FlashGui := Gui("+AlwaysOnTop -Caption +ToolWindow +Border +E0x08000020")
-    FlashGui.BackColor := "14161D"
-    FlashGui.MarginX := 16
+    FlashGui := Gui("+AlwaysOnTop -Caption +ToolWindow +E0x08000020")
+    FlashGui.BackColor := "181B24"
+    FlashGui.MarginX := 18
     FlashGui.MarginY := 10
+    ApplyWin11RoundedCorners(FlashGui.Hwnd)
 
     FlashGui.SetFont("s14 c" accentHex, "Segoe Fluent Icons")
     FlashGui.AddText("xm ym +0x200", glyph)
@@ -732,12 +854,15 @@ ToggleBorderless() {
     DllCall(setLong, "ptr", hwnd, "int", GWL_STYLE, "ptr", newStyle, "ptr")
     DllCall(setLong, "ptr", hwnd, "int", GWL_EXSTYLE, "ptr", newExStyle, "ptr")
 
-    ; Snap to target region in physical pixels
+    ; Snap to target region in physical pixels & immediately arm Main Stage mode
     DllCall("SetWindowPos", "ptr", hwnd, "ptr", 0
         , "int", target.x, "int", target.y, "int", target.w, "int", target.h
         , "uint", SWP_FLAGS)
 
-    ShowNotice("Borderless ON (" target.w "x" target.h " @ X=" target.x ")")
+    global GlobalOverride, LastFocusInStage
+    GlobalOverride := false
+    LastFocusInStage := true
+    ShowNotice("Main Stage Borderless ON (" target.w "x" target.h " @ X=" target.x ")")
 }
 
 ; ============================================================================
