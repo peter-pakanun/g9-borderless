@@ -31,8 +31,8 @@ Encoder PC OBS
 - **Why `3440×1440` (`21.5:9`) windowed borderless instead of 32:9 fullscreen with black bars:**
   - PoE 2 caps its rendered aspect ratio at **`21.5:9`**.
   - Full 32:9 borderless fullscreen (`5120×1440`) still allocates a **~7.37M pixel** swapchain (vs. **~4.95M pixels** at `3440×1440` — **~49% more pixels**), paying extra GPU cost across screen-space/post-processing shaders, overlays, DWM composition, and capture textures—even where black bars appear.
-  - Running PoE 2 in **Windowed** mode and stripping its title bar/borders externally with `borderless_toggle.ahk` (`Ctrl + Alt + B`) keeps the swapchain strictly `3440×1440` without DLL injection.
-- **Keep FancyZones synced:** Press `Ctrl + Alt + Shift + F` to verify/sync the **`PoE2 21.5:9 (AHK Managed)`** profile (`840 | 3440 | 840 px`, grid `1641 | 6718 | 1641`, `show-spacing: false`).
+  - Running PoE 2 in **Windowed** mode and stripping its title bar/borders externally with `borderless_toggle.ahk` (`Ctrl + Alt + B` default, configurable in Settings) keeps the swapchain strictly `3440×1440` without DLL injection.
+- **Keep FancyZones synced:** Press `Ctrl + Alt + Shift + F` to verify/sync the **`G9 Main Stage (AHK Managed)`** profile (`840 | 3440 | 840 px`, or dynamically adjusted for a Left/Right vertical taskbar).
 - **Avoid G9 hardware PBP (Picture-by-Picture):** Samsung PBP splits the panel at the hardware level but typically caps refresh rate (e.g., 120 Hz) and disables VRR/G-Sync and HDR.
 - **HDR hotkey note:** Never bind tools to `Win + Alt + B`—Windows 11 reserves it to toggle HDR on/off.
 

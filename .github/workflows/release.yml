@@ -4,7 +4,6 @@ on:
   push:
     tags:
       - 'v*'
-      - '[0-9]+.[0-9]+.[0-9]+'
   workflow_dispatch:
 
 permissions:
@@ -32,7 +31,7 @@ jobs:
           Expand-Archive -Path tools/ahk.zip -DestinationPath tools/ahk -Force
           Expand-Archive -Path tools/ahk2exe.zip -DestinationPath tools/ahk2exe -Force
 
-      - name: Validate AHK v2 script
+      - name: Validate AHK v2 & PowerShell scripts
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -42,6 +41,16 @@ jobs:
           if ($p.ExitCode -ne 0) {
             Write-Error "AutoHotkey validation failed with exit code $($p.ExitCode)"
             exit $p.ExitCode
+          }
+
+          $tokens = $null
+          $parseErrors = $null
+          [System.Management.Automation.Language.Parser]::ParseFile(
+            (Resolve-Path 'fancyzones_manager.ps1').Path, [ref]$tokens, [ref]$parseErrors
+          ) | Out-Null
+          if ($parseErrors.Count -gt 0) {
+            $parseErrors | ForEach-Object { Write-Error $_.ToString() }
+            exit 1
           }
 
       - name: Compile single-file EXE with Ahk2Exe
@@ -65,6 +74,14 @@ jobs:
           $hash = (Get-FileHash -Path $outExe -Algorithm SHA256).Hash.ToLower()
           "$hash  borderless_toggle.exe" | Out-File -FilePath 'dist/SHA256SUMS.txt' -Encoding ascii
           Get-Item 'dist/borderless_toggle.exe', 'dist/SHA256SUMS.txt' | Format-Table Name, Length
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: g9-borderless-windows-x64
+          path: |
+            dist/borderless_toggle.exe
+            dist/SHA256SUMS.txt
 
       - name: Publish GitHub Release
         if: startsWith(github.ref, 'refs/tags/')

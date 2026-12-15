@@ -9,12 +9,26 @@ param(
     [ValidateSet("monitor", "workarea")]
     [string]$CenterMode = "monitor",
 
-    [string]$ProfileName = "PoE2 21.5:9 (AHK Managed)",
+    [string]$ProfileName = "G9 Main Stage (AHK Managed)",
     [string]$ProfileUuid = "{706F6532-2159-4148-8B00-000000003440}",
     [string]$OutFile = ""
 )
 
 $ErrorActionPreference = "Stop"
+
+function Write-Report([string]$text) {
+    if ($OutFile) {
+        $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+        [System.IO.File]::WriteAllText($OutFile, $text, $utf8NoBom)
+    } else {
+        Write-Output $text
+    }
+}
+
+function Fail-Report([string]$msg) {
+    Write-Report "ERROR: $msg"
+    exit 1
+}
 
 # Ensure Per-Monitor V2 DPI awareness so screen bounds and working area are in physical pixels
 Add-Type @"
@@ -56,13 +70,17 @@ if ($tbTop -gt 0)    { $tbParts += "Top (${tbTop}px)" }
 if ($tbBottom -gt 0) { $tbParts += "Bottom (${tbBottom}px)" }
 $taskbarDesc = if ($tbParts.Count -gt 0) { $tbParts -join ", " } else { "None / Auto-hide" }
 
+if ($TargetW -gt $workW) {
+    Fail-Report "Stage width (${TargetW}px) exceeds Primary Monitor WorkingArea width (${workW}px). Choose a smaller Stage preset in Settings."
+}
+
 # Compute target window X/Y according to CenterMode
 if ($CenterMode -eq "workarea") {
     $TargetX = $workL + [int][math]::Round(($workW - $TargetW) / 2.0)
 } else {
     $TargetX = $bounds.X + [int][math]::Round(($screenW - $TargetW) / 2.0)
 }
-$TargetY = $bounds.Y
+$TargetY = if ($TargetH -lt $workH) { $workT + [int][math]::Round(($workH - $TargetH) / 2.0) } else { $workT }
 
 # Clamp inside WorkingArea horizontally if taskbar is unusually wide
 if ($TargetX -lt $workL) { $TargetX = $workL }
@@ -75,13 +93,14 @@ $vdPath = Join-Path $fzDir "last-used-virtual-desktop.json"
 $editorPath = Join-Path $fzDir "editor-parameters.json"
 
 if (-not (Test-Path $fzDir)) {
-    Write-Output "ERROR: PowerToys FancyZones directory not found at: $fzDir"
-    exit 1
+    Fail-Report "PowerToys FancyZones directory not found at: $fzDir`r`nInstall and enable PowerToys FancyZones first."
 }
 
 function Read-JsonFile([string]$path) {
     if (-not (Test-Path $path)) { return $null }
-    return (Get-Content -Path $path -Raw -Encoding UTF8 | ConvertFrom-Json)
+    $raw = Get-Content -Path $path -Raw -Encoding UTF8
+    if ([string]::IsNullOrWhiteSpace($raw)) { return $null }
+    return ($raw | ConvertFrom-Json)
 }
 
 function Write-JsonNoBom([string]$path, $obj) {
@@ -96,8 +115,7 @@ $centerPx = $TargetW
 $rightPx = $workR - ($TargetX + $TargetW)
 
 if ($leftPx -lt 0 -or $rightPx -lt 0 -or $centerPx -le 0) {
-    Write-Output "ERROR: Target region (X=$TargetX, W=$TargetW) does not fit inside WorkingArea (X=$workL, W=$workW)."
-    exit 1
+    Fail-Report "Target region (X=$TargetX, W=$TargetW) does not fit inside WorkingArea (X=$workL, W=$workW)."
 }
 
 $expLeftPct = [int][math]::Round($leftPx / $workW * 10000.0)
@@ -114,47 +132,69 @@ $activeVd = if ($vdObj) { $vdObj.'last-used-virtual-desktop' } else { $null }
 
 $editorObj = Read-JsonFile $editorPath
 $primaryMonitorId = $null
+$primaryMonitorInstance = $null
 if ($editorObj -and $editorObj.monitors) {
-    $sel = $editorObj.monitors | Where-Object { $_.'is-selected' -eq $true } | Select-Object -First 1
-    if (-not $sel) { $sel = $editorObj.monitors | Select-Object -First 1 }
-    if ($sel) {
-        $primaryMonitorId = $sel.monitor
+    $monitors = @($editorObj.monitors | Where-Object { $null -ne $_ })
+    # Match actual Windows Primary Monitor (origin 0,0), NOT 'is-selected' (last clicked in editor)
+    $prim = $monitors | Where-Object { $_.'left-coordinate' -eq 0 -and $_.'top-coordinate' -eq 0 } | Select-Object -First 1
+    if (-not $prim) {
+        $prim = $monitors | Where-Object { $_.'monitor-number' -eq 1 } | Select-Object -First 1
+    }
+    if (-not $prim) {
+        $prim = $monitors | Select-Object -First 1
+    }
+    if ($prim) {
+        $primaryMonitorId = $prim.monitor
+        $primaryMonitorInstance = $prim.'monitor-instance-id'
     }
 }
 
 $appliedObj = Read-JsonFile $appliedPath
 $customObj = Read-JsonFile $customPath
 
-if (-not $appliedObj -or -not $customObj) {
-    Write-Output "ERROR: Missing applied-layouts.json or custom-layouts.json in $fzDir"
-    exit 1
+if (-not $appliedObj) {
+    Fail-Report "Missing applied-layouts.json in $fzDir.`r`nOpen PowerToys FancyZones Editor once so PowerToys initializes its monitor configuration."
+}
+
+# Fresh PowerToys installs may not have custom-layouts.json yet
+if (-not $customObj) {
+    $customObj = [PSCustomObject]@{ 'custom-layouts' = @() }
 }
 
 function Find-ActiveAppliedEntry($appliedList) {
+    $valid = @($appliedList | Where-Object { $null -ne $_ })
+    if ($primaryMonitorId -and $primaryMonitorInstance -and $activeVd) {
+        $m = $valid | Where-Object {
+            $_.device.monitor -eq $primaryMonitorId -and $_.device.'monitor-instance' -eq $primaryMonitorInstance -and $_.device.'virtual-desktop' -eq $activeVd
+        } | Select-Object -First 1
+        if ($m) { return $m }
+    }
     if ($primaryMonitorId -and $activeVd) {
-        $m = $appliedList | Where-Object {
+        $m = $valid | Where-Object {
             $_.device.monitor -eq $primaryMonitorId -and $_.device.'virtual-desktop' -eq $activeVd
         } | Select-Object -First 1
         if ($m) { return $m }
     }
     if ($activeVd) {
-        $m = $appliedList | Where-Object {
+        $m = $valid | Where-Object {
             $_.device.'monitor-number' -eq 1 -and $_.device.'virtual-desktop' -eq $activeVd
         } | Select-Object -First 1
         if ($m) { return $m }
     }
     if ($primaryMonitorId) {
-        $m = $appliedList | Where-Object { $_.device.monitor -eq $primaryMonitorId } | Select-Object -First 1
+        $m = $valid | Where-Object { $_.device.monitor -eq $primaryMonitorId } | Select-Object -First 1
         if ($m) { return $m }
     }
-    return ($appliedList | Select-Object -First 1)
+    return ($valid | Select-Object -First 1)
 }
 
 if ($Action -eq "Sync") {
     foreach ($p in @($customPath, $appliedPath)) {
-        $bak = "$p.bak"
-        if (-not (Test-Path $bak)) {
-            Copy-Item -Path $p -Destination $bak -Force
+        if (Test-Path $p) {
+            $bak = "$p.bak"
+            if (-not (Test-Path $bak)) {
+                Copy-Item -Path $p -Destination $bak -Force
+            }
         }
     }
 
@@ -174,9 +214,10 @@ if ($Action -eq "Sync") {
         }
     }
 
+    # Filter out $null so PowerShell 5.1 never injects null into an empty custom-layouts array
     $newCustomList = New-Object System.Collections.ArrayList
     $replaced = $false
-    foreach ($layout in @($customObj.'custom-layouts')) {
+    foreach ($layout in @($customObj.'custom-layouts' | Where-Object { $null -ne $_ })) {
         if ($layout.uuid -ieq $ProfileUuid) {
             [void]$newCustomList.Add($managedLayout)
             $replaced = $true
@@ -193,8 +234,7 @@ if ($Action -eq "Sync") {
 
     $activeEntry = Find-ActiveAppliedEntry @($appliedObj.'applied-layouts')
     if (-not $activeEntry) {
-        Write-Output "ERROR: Could not find an active monitor entry in applied-layouts.json."
-        exit 1
+        Fail-Report "Could not find an active primary monitor entry in applied-layouts.json."
     }
 
     $activeEntry.'applied-layout'.uuid = $ProfileUuid
@@ -217,7 +257,7 @@ $activeShowSpacing = if ($activeEntry) { [bool]$activeEntry.'applied-layout'.'sh
 $activeSpacing = if ($activeEntry) { [int]$activeEntry.'applied-layout'.spacing } else { 0 }
 $activeMonitorLabel = if ($activeEntry) { $activeEntry.device.monitor } else { "(unknown)" }
 
-$matchedCustom = @($customObj.'custom-layouts') | Where-Object { $_.uuid -ieq $activeUuid } | Select-Object -First 1
+$matchedCustom = @($customObj.'custom-layouts' | Where-Object { $null -ne $_ }) | Where-Object { $_.uuid -ieq $activeUuid } | Select-Object -First 1
 $activeName = if ($matchedCustom) { $matchedCustom.name } else { "Built-in ($activeType)" }
 $isManaged = ($activeUuid -ieq $ProfileUuid)
 
@@ -226,8 +266,8 @@ $currentColsLine = "N/A (not a 3-column custom grid)"
 $currentPxLine = "N/A"
 $deltaLine = ""
 
-if ($tbTop -gt 0 -or $tbBottom -gt 0) {
-    [void]$issues.Add("Horizontal taskbar detected ($taskbarDesc) -> WorkArea height is ${workH}px (< ${TargetH}px). Move taskbar to Left/Right or enable auto-hide for full 1440p height.")
+if (($tbTop -gt 0 -or $tbBottom -gt 0) -and $workH -lt $TargetH) {
+    [void]$issues.Add("Horizontal taskbar detected ($taskbarDesc) -> WorkArea height is ${workH}px (< ${TargetH}px). Move taskbar to Left/Right or enable auto-hide for full ${TargetH}px height.")
 }
 
 if (-not $matchedCustom) {
@@ -238,7 +278,7 @@ if (-not $matchedCustom) {
     $cols = @($matchedCustom.info.'columns-percentage')
     $layoutShowSpacing = [bool]$matchedCustom.info.'show-spacing'
     if ($cols.Count -ne 3) {
-        [void]$issues.Add("Expected 3 columns (Left | PoE2 | Right), found $($cols.Count).")
+        [void]$issues.Add("Expected 3 columns (Left | Stage | Right), found $($cols.Count).")
     } else {
         $cLeftPx = [int][math]::Round($workW * $cols[0] / 10000.0)
         $cCenterPx = [int][math]::Round($workW * $cols[1] / 10000.0)
@@ -253,7 +293,7 @@ if (-not $matchedCustom) {
 
         if ([math]::Abs($dLeft) -gt 1 -or [math]::Abs($dCenter) -gt 1 -or [math]::Abs($dRight) -gt 1) {
             $signC = if ($dCenter -ge 0) { "+$dCenter" } else { "$dCenter" }
-            $barHint = if ($dCenter -gt 0) { " (~$([math]::Round($dCenter / 2.0, 1)) px black bar per side)" } else { " (crops PoE2 width)" }
+            $barHint = if ($dCenter -gt 0) { " (~$([math]::Round($dCenter / 2.0, 1)) px black bar per side)" } else { " (narrower than stage width)" }
             [void]$issues.Add("Zone mismatch vs WorkingArea (${workW}px): Left ${cLeftPx}px (want ${leftPx}px), Center ${cCenterPx}px (want ${centerPx}px, $signC px$barHint), Right ${cRightPx}px (want ${rightPx}px).")
             $deltaLine = "Delta vs target: Left $($dLeft)px | Center $($signC)px | Right $($dRight)px"
         }
@@ -275,7 +315,7 @@ $arNine = [math]::Round($TargetW / $TargetH * 9.0, 1)
 $arLabel = if ([math]::Abs($arNine - [math]::Round($arNine)) -lt 0.05) { "$([int][math]::Round($arNine)):9" } else { "${arNine}:9" }
 
 $lines = @(
-    "=== Main Stage ($arLabel) FancyZones Status ==="
+    "=== G9 Main Stage ($arLabel) FancyZones Status ==="
     "Result:          $status"
     ""
     "Monitor:         $activeMonitorLabel (${screenW}x${screenH} physical, ${dpiPct}% DPI)"
@@ -315,10 +355,4 @@ if ($issues.Count -gt 0) {
     $lines += "     [$expLeftPct, $expCenterPct, $expRightPct] and show-spacing=false)."
 }
 
-$report = $lines -join "`r`n"
-if ($OutFile) {
-    $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
-    [System.IO.File]::WriteAllText($OutFile, $report, $utf8NoBom)
-} else {
-    Write-Output $report
-}
+Write-Report ($lines -join "`r`n")

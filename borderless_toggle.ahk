@@ -1,26 +1,30 @@
 #Requires AutoHotkey v2.0
 #SingleInstance Force
 ;@Ahk2Exe-SetMainIcon app.ico
-;@Ahk2Exe-SetProductName PoE2 21.5:9 Borderless & FancyZones Helper
+;@Ahk2Exe-SetProductName G9 Main Stage - Ultrawide Borderless & Alt+Tab Helper
 
 ; Use physical pixels regardless of Windows DPI scaling (e.g. 150%)
 DllCall("SetThreadDpiAwarenessContext", "ptr", -4, "ptr")
 
-; AHK-managed PowerToys FancyZones profile (single source of truth)
-MANAGED_PROFILE_NAME := "PoE2 21.5:9 (AHK Managed)"
+; AHK-managed PowerToys FancyZones profile (single source of truth; stable UUID)
+MANAGED_PROFILE_NAME := "G9 Main Stage (AHK Managed)"
 MANAGED_PROFILE_UUID := "{706F6532-2159-4148-8B00-000000003440}"
 
-; Persistent user settings (works identically in Script and Packed EXE modes)
-SETTINGS_DIR := A_AppData "\PoE2Borderless"
+; Persistent user settings (migrates legacy PoE2Borderless folder automatically)
+SETTINGS_DIR := A_AppData "\G9MainStage"
 SETTINGS_INI := SETTINGS_DIR "\settings.ini"
+LEGACY_SETTINGS_INI := A_AppData "\PoE2Borderless\settings.ini"
 
-; Auto-start shortcut path (shell:startup)
-STARTUP_LNK := A_Startup "\PoE2 Borderless Toggle.lnk"
+; Auto-start shortcut path (shell:startup; cleans up legacy shortcut name if present)
+STARTUP_LNK := A_Startup "\G9 Main Stage.lnk"
+LEGACY_STARTUP_LNK := A_Startup "\PoE2 Borderless Toggle.lnk"
 CONFLICT_MENU_LABEL := "Overwrite Auto-Start to Current Mode"
 
+; Icon font: Segoe Fluent Icons on Windows 11 (build >= 22000), Segoe MDL2 Assets on Windows 10
+ICON_FONT := (VerCompare(A_OSVersion, ">=10.0.22000") ? "Segoe Fluent Icons" : "Segoe MDL2 Assets")
+
 ; --- Configurable Settings (loaded from settings.ini) ---
-; Exact 21.5:9 (3440x1440) for Path of Exile 2 (no letterbox/pillarbox).
-; Scales cleanly 4:3 (0.75x) down to 2580x1080 for streaming/encoding.
+; Default 3440x1440 = exact 21.5:9 for Path of Exile 2 (scales 3/4 to 2580x1080)
 global TARGET_W := 3440
 global TARGET_H := 1440
 global CENTER_MODE := "monitor"          ; "monitor" | "workarea"
@@ -32,11 +36,12 @@ global AutoStageRules := [
     { proc: "PathOfExileSteam.exe", borderless: true },
     { proc: "PathOfExile.exe", borderless: true }
 ]
-global HkBorderless := "F13"
-global HkGlobal := "F14"
+; Standard keyboard defaults (existing settings.ini values such as F13/F14 are preserved)
+global HkBorderless := "^!b"
+global HkGlobal := "^!g"
 global HkFancyZones := "^+!f"
 
-; Tracks currently registered dynamic hotkeys so Settings can rebind cleanly
+; Tracks currently registered dynamic hotkeys so Settings can rebind/rollback cleanly
 global RegHkBorderless := ""
 global RegHkGlobal := ""
 global RegHkFancyZones := ""
@@ -50,7 +55,7 @@ global StatusEdit := ""
 global SettingsGui := ""
 global ConflictMenuShown := false
 
-; Live Windows Accent Colors (loaded from Windows AccentPalette & updated on WM_DWMCOLORIZATIONCOLORCHANGED)
+; Live Windows Accent Colors (loaded from Windows AccentPalette & updated live)
 global AccentTextHex := "FFB830"
 global AccentBorderHex := "FFB830"
 
@@ -70,7 +75,7 @@ global SwitcherThumbs := []
 global SwitcherCtrlToIdx := Map()
 global FlashGui := ""
 
-; Load persisted settings and live Windows Accent color before building UI
+; Load persisted settings (migrating legacy config if needed) & live Windows Accent color
 LoadSettings()
 InitAccentColorWatcher()
 
@@ -82,7 +87,7 @@ if A_IsCompiled {
     TraySetIcon(ICON_PATH)
 }
 
-A_IconTip := "PoE2 21.5:9 Borderless & FancyZones Helper (" (A_IsCompiled ? "Packed EXE" : "Script") ")"
+A_IconTip := "G9 Main Stage (" (A_IsCompiled ? "Packed EXE" : "Script") ")"
 
 RebuildTrayMenu()
 
@@ -108,6 +113,7 @@ OnMessage(0x0200, OnSwitcherMouseMove)
 ~*LAlt up::CommitStageAltTab()
 ~*RAlt up::CommitStageAltTab()
 *Escape::CancelStageAltTab()
+~*LButton::CheckClickOutsideSwitcher()
 #HotIf
 
 ; ============================================================================
@@ -166,9 +172,19 @@ SerializeAutoStageRules(rules) {
 }
 
 LoadSettings() {
-    global SETTINGS_INI, TARGET_W, TARGET_H, CENTER_MODE, StageAltTabEnabled, PreviewSize
+    global SETTINGS_DIR, SETTINGS_INI, LEGACY_SETTINGS_INI
+    global TARGET_W, TARGET_H, CENTER_MODE, StageAltTabEnabled, PreviewSize
     global AutoStageEnabled, AutoStageRules
     global HkBorderless, HkGlobal, HkFancyZones
+
+    ; Seamless one-time migration from %AppData%\PoE2Borderless\settings.ini
+    if (!FileExist(SETTINGS_INI) && FileExist(LEGACY_SETTINGS_INI)) {
+        try {
+            if !DirExist(SETTINGS_DIR)
+                DirCreate(SETTINGS_DIR)
+            FileCopy(LEGACY_SETTINGS_INI, SETTINGS_INI, 0)
+        }
+    }
 
     if !FileExist(SETTINGS_INI)
         return
@@ -192,7 +208,6 @@ LoadSettings() {
     if (rawRules != "") {
         AutoStageRules := ParseAutoStageRules(rawRules)
     } else {
-        ; Migrate legacy comma-separated Apps list if present
         legacyApps := IniRead(SETTINGS_INI, "AutoStage", "Apps", "")
         if (legacyApps != "") {
             migrated := []
@@ -200,7 +215,6 @@ LoadSettings() {
                 p := Trim(rawItem)
                 if (p = "")
                     continue
-                ; Keep custom-chrome browsers non-borderless by default on migration
                 isCustomChrome := (StrLower(p) = "zen.exe" || StrLower(p) = "firefox.exe"
                     || StrLower(p) = "chrome.exe" || StrLower(p) = "msedge.exe" || StrLower(p) = "brave.exe")
                 migrated.Push({ proc: p, borderless: !isCustomChrome })
@@ -242,7 +256,6 @@ RegisterUserHotkeys() {
 
     HotIf() ; Global context
 
-    ; Unregister previously active hotkeys
     if (RegHkBorderless != "")
         try Hotkey(RegHkBorderless, "Off")
     if (RegHkGlobal != "")
@@ -356,6 +369,26 @@ GetHotkeyChoices() {
     return keys
 }
 
+GetRunningAppChoices() {
+    seen := Map()
+    list := []
+    myPid := ProcessExist()
+    for hwnd in WinGetList() {
+        if !IsSwitchableAppWindow(hwnd)
+            continue
+        try {
+            if (WinGetPID(hwnd) = myPid)
+                continue
+            proc := WinGetProcessName(hwnd)
+            if (proc != "" && !seen.Has(StrLower(proc))) {
+                seen[StrLower(proc)] := true
+                list.Push(proc)
+            }
+        }
+    }
+    return list
+}
+
 ; ============================================================================
 ; Settings UI
 ; ============================================================================
@@ -387,6 +420,12 @@ OnStagePresetChanged(ddlPreset, edW, edH) {
     }
 }
 
+SyncPresetDropdownFromEdits(ddlPreset, edW, edH) {
+    w := IsInteger(Trim(edW.Value)) ? Integer(Trim(edW.Value)) : 0
+    h := IsInteger(Trim(edH.Value)) ? Integer(Trim(edH.Value)) : 0
+    ddlPreset.Choose(GetStageResolutionPresetIdx(w, h))
+}
+
 ShowSettingsGui() {
     global SettingsGui, TARGET_W, TARGET_H, StageAltTabEnabled, PreviewSize, CENTER_MODE
     global AutoStageEnabled, AutoStageRules
@@ -396,12 +435,12 @@ ShowSettingsGui() {
         try SettingsGui.Destroy()
     }
 
-    SettingsGui := Gui("+AlwaysOnTop -MinimizeBox", "PoE2 21.5:9 - Settings")
+    SettingsGui := Gui("+AlwaysOnTop -MinimizeBox", "G9 Main Stage - Settings")
     SettingsGui.SetFont("s9", "Segoe UI")
     SettingsGui.MarginX := 16
     SettingsGui.MarginY := 14
 
-    ; --- Behavior & Startup ---
+    ; --- Behavior, Stage Size & Startup ---
     autoState := GetAutoStartState()
     hasConflict := (autoState.status = "conflict")
     behH := hasConflict ? 244 : 216
@@ -438,6 +477,8 @@ ShowSettingsGui() {
     SettingsGui.AddText("x+6 yp+2 w12 Center", "x")
     edStageH := SettingsGui.AddEdit("x+6 yp-2 w70 Number", TARGET_H)
     ddlPreset.OnEvent("Change", (*) => OnStagePresetChanged(ddlPreset, edStageW, edStageH))
+    edStageW.OnEvent("Change", (*) => SyncPresetDropdownFromEdits(ddlPreset, edStageW, edStageH))
+    edStageH.OnEvent("Change", (*) => SyncPresetDropdownFromEdits(ddlPreset, edStageW, edStageH))
 
     SettingsGui.AddText("x30 y+10 w135 +0x200", "Alt+Tab Preview Size:")
     ddlSize := SettingsGui.AddDropDownList("x+8 yp-2 w130 Choose" (PreviewSize = "Normal" ? 1 : 2), ["Normal", "Compact"])
@@ -445,12 +486,12 @@ ShowSettingsGui() {
     SettingsGui.AddText("x30 y+10 w135 +0x200", "Taskbar Center Mode:")
     ddlCenter := SettingsGui.AddDropDownList("x+8 yp-2 w225 Choose" (CENTER_MODE = "monitor" ? 1 : 2), ["Monitor Center (Curved G9)", "Working Area (Equal Sidebars)"])
 
-    ; --- Auto-Stage on Launch (Table with per-app Borderless checkbox) ---
+    ; --- Auto-Stage on Launch (Table with per-app Borderless checkbox + Running App picker) ---
     gbBeh.GetPos(&bx, &by, &bw, &bh)
     asTop := by + bh + 14
 
     SettingsGui.SetFont("s9 Bold", "Segoe UI")
-    gbAutoStage := SettingsGui.AddGroupBox("x16 y" asTop " w476 h204", "Auto-Stage on Launch")
+    gbAutoStage := SettingsGui.AddGroupBox("x16 y" asTop " w476 h208", "Auto-Stage on Launch")
     SettingsGui.SetFont("s9 Norm", "Segoe UI")
 
     cbAutoStage := SettingsGui.AddCheckbox("x30 y" (asTop + 24) " Checked" (AutoStageEnabled ? 1 : 0), "Auto-snap listed apps to Main Stage on launch (check = strip borders)")
@@ -462,13 +503,14 @@ ShowSettingsGui() {
     lvRules.ModifyCol(1, 82)
     lvRules.ModifyCol(2, 344)
 
-    edNewProc := SettingsGui.AddEdit("x30 y+8 w210")
-    SendMessage(0x1501, 1, StrPtr("e.g. zen.exe"), edNewProc.Hwnd) ; EM_SETCUEBANNER placeholder
+    ; ComboBox populated with currently running apps (also accepts typing any .exe)
+    runningApps := GetRunningAppChoices()
+    cmbNewProc := SettingsGui.AddComboBox("x30 y+8 w210", runningApps)
     cbNewBorderless := SettingsGui.AddCheckbox("x+8 yp+4 Checked", "Borderless")
     btnAddRule := SettingsGui.AddButton("x+8 yp-5 w64 h25", "Add")
     btnDelRule := SettingsGui.AddButton("x+6 yp w72 h25", "Remove")
 
-    btnAddRule.OnEvent("Click", (*) => AddAutoStageRow(lvRules, edNewProc, cbNewBorderless))
+    btnAddRule.OnEvent("Click", (*) => AddAutoStageRow(lvRules, cmbNewProc, cbNewBorderless))
     btnDelRule.OnEvent("Click", (*) => RemoveAutoStageRow(lvRules))
 
     ; --- Hotkeys ---
@@ -484,9 +526,9 @@ ShowSettingsGui() {
     rowG := AddHotkeyRow(SettingsGui, "Global / Stage:", HkGlobal, keyChoices, 30, "y+12")
     rowF := AddHotkeyRow(SettingsGui, "FancyZones Check:", HkFancyZones, keyChoices, 30, "y+12")
 
-    ; --- Footer Buttons ---
+    ; --- Footer Buttons (no Default flag on Save so Enter in the app box won't discard input) ---
     gbHk.GetPos(&hx, &hy, &hw, &hh)
-    btnSave := SettingsGui.AddButton("x16 y" (hy + hh + 14) " w130 h30 Default", "Save && Apply")
+    btnSave := SettingsGui.AddButton("x16 y" (hy + hh + 14) " w130 h30", "Save && Apply")
     btnCancel := SettingsGui.AddButton("x+10 yp w90 h30", "Cancel")
 
     btnSave.OnEvent("Click", (*) => ApplySettingsFromGui(cbStage, cbAuto, edStageW, edStageH, ddlSize, ddlCenter, cbAutoStage, lvRules, rowB, rowG, rowF))
@@ -496,24 +538,23 @@ ShowSettingsGui() {
     SettingsGui.Show("AutoSize Center")
 }
 
-AddAutoStageRow(lv, edProc, cbBorderless) {
-    proc := Trim(edProc.Value)
+AddAutoStageRow(lv, cmbProc, cbBorderless) {
+    proc := Trim(cmbProc.Text)
     if (proc = "")
         return
     if !RegExMatch(proc, "i)\.exe$")
         proc .= ".exe"
 
-    ; Prevent duplicate process names
     Loop lv.GetCount() {
         if (StrLower(lv.GetText(A_Index, 2)) = StrLower(proc)) {
             lv.Modify(A_Index, cbBorderless.Value ? "Check Select Focus" : "-Check Select Focus")
-            edProc.Value := ""
+            cmbProc.Text := ""
             return
         }
     }
 
     lv.Add(cbBorderless.Value ? "Check" : "", "", proc)
-    edProc.Value := ""
+    cmbProc.Text := ""
 }
 
 RemoveAutoStageRow(lv) {
@@ -552,7 +593,6 @@ ApplySettingsFromGui(cbStage, cbAuto, edStageW, edStageH, ddlSize, ddlCenter, cb
     newG := BuildHotkey(rowG.ctrl.Value, rowG.alt.Value, rowG.shift.Value, rowG.win.Value, rowG.key.Text)
     newF := BuildHotkey(rowF.ctrl.Value, rowF.alt.Value, rowF.shift.Value, rowF.win.Value, rowF.key.Text)
 
-    ; Warn against Windows 11's built-in HDR toggle shortcut (Win+Alt+B)
     for hk in [newB, newG, newF] {
         if (StrLower(hk) = "!#b") {
             res := MsgBox("Win+Alt+B is Windows 11's built-in HDR toggle shortcut and will switch HDR on/off.`n`nUse it anyway?", "HDR Shortcut Warning", "YesNo Icon!")
@@ -561,14 +601,35 @@ ApplySettingsFromGui(cbStage, cbAuto, edStageW, edStageH, ddlSize, ddlCenter, cb
         }
     }
 
-    ; Check duplicate hotkeys
     if ((newB != "" && (StrLower(newB) = StrLower(newG) || StrLower(newB) = StrLower(newF)))
         || (newG != "" && StrLower(newG) = StrLower(newF))) {
         MsgBox("Two actions cannot share the same hotkey.", "Duplicate Hotkey", "Icon!")
         return
     }
 
-    ; Apply settings
+    ; Try registering new hotkeys first; roll back cleanly on error so state never corrupts
+    prevB := HkBorderless
+    prevG := HkGlobal
+    prevF := HkFancyZones
+    HkBorderless := newB
+    HkGlobal := newG
+    HkFancyZones := newF
+
+    errs := RegisterUserHotkeys()
+    if (errs.Length > 0) {
+        HkBorderless := prevB
+        HkGlobal := prevG
+        HkFancyZones := prevF
+        RegisterUserHotkeys()
+
+        errMsg := "Could not register one or more hotkeys (previous hotkeys restored):`n`n"
+        for e in errs
+            errMsg .= "- " e "`n"
+        MsgBox(errMsg, "Hotkey Error", "Icon!")
+        return
+    }
+
+    ; Apply remaining settings
     StageAltTabEnabled := (cbStage.Value = 1)
     if !StageAltTabEnabled
         CancelStageAltTab()
@@ -592,20 +653,6 @@ ApplySettingsFromGui(cbStage, cbAuto, edStageW, edStageH, ddlSize, ddlCenter, cb
     }
     AutoStageRules := newRules
 
-    HkBorderless := newB
-    HkGlobal := newG
-    HkFancyZones := newF
-
-    errs := RegisterUserHotkeys()
-    if (errs.Length > 0) {
-        errMsg := "Could not register one or more hotkeys:`n`n"
-        for e in errs
-            errMsg .= "- " e "`n"
-        MsgBox(errMsg, "Hotkey Error", "Icon!")
-        return
-    }
-
-    ; Apply auto-start checkbox state
     autoState := GetAutoStartState()
     if (cbAuto.Value = 1) {
         if (autoState.status = "disabled") {
@@ -629,9 +676,8 @@ ApplySettingsFromGui(cbStage, cbAuto, edStageW, edStageH, ddlSize, ddlCenter, cb
 
 InitAccentColorWatcher() {
     RefreshWindowsAccentColor()
-    ; WM_DWMCOLORIZATIONCOLORCHANGED (0x0320) & WM_SETTINGCHANGE (0x001A)
-    OnMessage(0x0320, OnAccentColorChanged)
-    OnMessage(0x001A, OnSettingChanged)
+    OnMessage(0x0320, OnAccentColorChanged) ; WM_DWMCOLORIZATIONCOLORCHANGED
+    OnMessage(0x001A, OnSettingChanged)     ; WM_SETTINGCHANGE
 }
 
 OnAccentColorChanged(wParam, lParam, msg, hwnd) {
@@ -647,7 +693,6 @@ EnsureReadableOnDark(hexRgb) {
     r := Integer("0x" SubStr(hexRgb, 1, 2))
     g := Integer("0x" SubStr(hexRgb, 3, 2))
     b := Integer("0x" SubStr(hexRgb, 5, 2))
-    ; Perceived luminance (0..255); lift very dark accents so text stays legible on #181B24
     luma := 0.299 * r + 0.587 * g + 0.114 * b
     if (luma < 80) {
         boost := (luma < 10) ? 110 : Min(2.6, 105 / luma)
@@ -663,13 +708,11 @@ EnsureReadableOnDark(hexRgb) {
 RefreshWindowsAccentColor() {
     global AccentTextHex, AccentBorderHex, StageCycleActive
 
-    ; Prefer Windows 11's AccentPalette (Slot 0 = AccentLight3 for dark-mode text/icons,
-    ; Slot 1 = AccentLight2 for dark-mode borders) so deep/dark accent colors stay vivid.
     try {
         pal := RegRead("HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\Accent", "AccentPalette")
         if (StrLen(pal) >= 16) {
-            light3 := SubStr(pal, 1, 6)  ; Slot 0: RRGGBB
-            light2 := SubStr(pal, 9, 6)  ; Slot 1: RRGGBB
+            light3 := SubStr(pal, 1, 6)  ; Slot 0: AccentLight3
+            light2 := SubStr(pal, 9, 6)  ; Slot 1: AccentLight2
             AccentTextHex := EnsureReadableOnDark(light3)
             AccentBorderHex := EnsureReadableOnDark(light2)
             if StageCycleActive
@@ -678,7 +721,6 @@ RefreshWindowsAccentColor() {
         }
     }
 
-    ; Fallback to DWM AccentColor (ABGR little-endian DWORD)
     try {
         ac := RegRead("HKCU\SOFTWARE\Microsoft\Windows\DWM", "AccentColor")
         r := ac & 0xFF
@@ -694,13 +736,25 @@ RefreshWindowsAccentColor() {
 ; Main Stage Alt+Tab & Focus Tracking
 ; ============================================================================
 
+PruneStaleHwnds() {
+    global SavedWindows, AutoStagedHwnds, PendingAutoStage
+    for m in [SavedWindows, AutoStagedHwnds, PendingAutoStage] {
+        dead := []
+        for h in m {
+            if !DllCall("IsWindow", "ptr", h)
+                dead.Push(h)
+        }
+        for h in dead
+            m.Delete(h)
+    }
+}
+
 InitFocusHook() {
     global LastFocusInStage, WinEventProc, WinEventHook
 
     hwnd := WinExist("A")
     LastFocusInStage := hwnd ? IsMainStageWindow(hwnd) : false
 
-    ; EVENT_SYSTEM_FOREGROUND = 0x0003, WINEVENT_SKIPOWNPROCESS = 0x0002
     WinEventProc := CallbackCreate(OnForegroundEvent, "Fast", 7)
     WinEventHook := DllCall("SetWinEventHook"
         , "uint", 0x0003, "uint", 0x0003
@@ -729,13 +783,14 @@ OnForegroundEvent(hWinEventHook, event, hwnd, idObject, idChild, dwEventThread, 
 HandleFocusChange(hwnd) {
     global StageAltTabEnabled, GlobalOverride, LastFocusInStage, StageCycleActive, AccentTextHex
 
+    PruneStaleHwnds()
+
     if StageCycleActive
         return
 
     if !DllCall("IsWindow", "ptr", hwnd)
         return
 
-    ; Ignore transient shell/task-switcher windows so we don't flash falsely
     cls := ""
     try cls := WinGetClass(hwnd)
     if (cls = "" || cls = "MultitaskingViewFrame" || cls = "TaskListThumbnailWnd"
@@ -743,7 +798,7 @@ HandleFocusChange(hwnd) {
         || cls = "Windows.UI.Core.CoreWindow")
         return
 
-    ; Auto-Stage listed apps (e.g. PoE 2) the first time their window takes focus
+    ; Auto-Stage listed apps the first time their window takes focus
     if MaybeAutoStageWindow(hwnd)
         return
 
@@ -829,7 +884,13 @@ IsSwitchableAppWindow(hwnd) {
 
     getLong := A_PtrSize = 8 ? "GetWindowLongPtr" : "GetWindowLong"
     exStyle := DllCall(getLong, "ptr", hwnd, "int", -20, "ptr")
-    if ((exStyle & 0x00000080) && !(exStyle & 0x00040000)) ; WS_EX_TOOLWINDOW & !WS_EX_APPWINDOW
+    isAppWin := (exStyle & 0x00040000) != 0 ; WS_EX_APPWINDOW
+
+    ; Skip tool windows and owned popup/overlay windows unless explicitly marked WS_EX_APPWINDOW
+    if ((exStyle & 0x00000080) && !isAppWin) ; WS_EX_TOOLWINDOW
+        return false
+    owner := DllCall("GetWindow", "ptr", hwnd, "uint", 4, "ptr") ; GW_OWNER
+    if (owner && !isAppWin)
         return false
 
     cloaked := 0
@@ -907,15 +968,40 @@ StageAltTab(dir := 1) {
         return
     }
 
-    if isFirstPress
+    if isFirstPress {
         ShowStageSwitcherHud()
-    else
+        ; Safety watchdog so a missed Alt-up (e.g. elevated window focus) can never stick the HUD
+        SetTimer(StageAltTabWatchdog, 120)
+    } else {
         UpdateStageSwitcherSelection()
+    }
+}
+
+StageAltTabWatchdog() {
+    global StageCycleActive
+    if !StageCycleActive {
+        SetTimer(StageAltTabWatchdog, 0)
+        return
+    }
+    if !GetKeyState("Alt", "P") {
+        CommitStageAltTab()
+    }
+}
+
+CheckClickOutsideSwitcher() {
+    global StageCycleActive, SwitcherGui
+    if (!StageCycleActive || !IsObject(SwitcherGui))
+        return
+    MouseGetPos(, , &winUnderMouse)
+    if (winUnderMouse != SwitcherGui.Hwnd) {
+        CancelStageAltTab()
+    }
 }
 
 CommitStageAltTab() {
     global StageCycleActive, StageCycleList, StageCycleIdx, LastFocusInStage
 
+    SetTimer(StageAltTabWatchdog, 0)
     if !StageCycleActive
         return
 
@@ -933,6 +1019,7 @@ CommitStageAltTab() {
 
 CancelStageAltTab() {
     global StageCycleActive
+    SetTimer(StageAltTabWatchdog, 0)
     if !StageCycleActive
         return
     StageCycleActive := false
@@ -954,7 +1041,6 @@ OnSwitcherMouseMove(wParam, lParam, msg, hwnd) {
     if !StageCycleActive
         return
 
-    ; Ignore tiny mouse drift (< 12 px) after opening the switcher
     if !SwitcherMouseMoved {
         pt := Buffer(8, 0)
         DllCall("GetCursorPos", "ptr", pt)
@@ -965,7 +1051,6 @@ OnSwitcherMouseMove(wParam, lParam, msg, hwnd) {
         SwitcherMouseMoved := true
     }
 
-    ; Mouse hover only updates the title/surface highlight, keeping Alt+Tab ring selection separate
     idx := SwitcherCtrlToIdx.Get(hwnd, 0)
     if (idx != StageHoverIdx) {
         StageHoverIdx := idx
@@ -989,7 +1074,6 @@ ShowStageSwitcherHud() {
     target := GetTargetRect()
     HideStageSwitcherHud()
 
-    ; Snapshot initial cursor position so small mouse drift doesn't trigger hover
     pt := Buffer(8, 0)
     DllCall("GetCursorPos", "ptr", pt)
     SwitcherMouseOriginX := NumGet(pt, 0, "int")
@@ -997,7 +1081,6 @@ ShowStageSwitcherHud() {
     SwitcherMouseMoved := false
     StageHoverIdx := 0
 
-    ; "Normal" matches Windows 11 native Alt+Tab card scale; "Compact" is denser
     if (PreviewSize = "Compact") {
         maxCols := 4
         cardW := 320
@@ -1025,7 +1108,6 @@ ShowStageSwitcherHud() {
     cardH := titleH + thumbH + pad * 2
     headerH := 26
 
-    ; Auto-clamp columns so the switcher always fits inside narrower 16:9 stages (e.g. 2560x1440 / 1920x1080)
     availLogicalW := Round(target.w / (A_ScreenDPI / 96.0)) - 40
     while (maxCols > 1 && (margin * 2 + maxCols * cardW + (maxCols - 1) * gap) > availLogicalW)
         maxCols -= 1
@@ -1037,7 +1119,6 @@ ShowStageSwitcherHud() {
     guiW := margin * 2 + cols * cardW + (cols - 1) * gap
     guiH := margin * 2 + headerH + 10 + rows * cardH + (rows - 1) * gap
 
-    ; Non-activating (WS_EX_NOACTIVATE) but clickable like native Windows Alt+Tab
     SwitcherGui := Gui("+AlwaysOnTop -Caption +ToolWindow +E0x08000000")
     SwitcherGui.BackColor := "181B24"
     ApplyWin11RoundedCorners(SwitcherGui.Hwnd)
@@ -1160,7 +1241,6 @@ UpdateStageSwitcherSelection() {
         isSel := (i = StageCycleIdx)
         isHover := (i = StageHoverIdx)
 
-        ; Alt+Tab controls the selection ring; mouse hover independently highlights card surface/title
         borderBg := isSel ? AccentBorderHex : "2B3142"
         innerBg := isHover ? "2A3142" : "1F2430"
         titleFg := isHover ? "FFFFFF" : (isSel ? AccentTextHex : "D8DEE9")
@@ -1194,11 +1274,11 @@ HideStageSwitcherHud() {
 }
 
 ; ============================================================================
-; Unified Flash Card OSD (replaces all ToolTips)
+; Unified Flash Card OSD (Win 10 & Win 11 icon font safe)
 ; ============================================================================
 
 ShowModeFlash(label, glyph, accentHex := "60A5FA", durationMs := 1000) {
-    global FlashGui
+    global FlashGui, ICON_FONT
 
     DllCall("SetThreadDpiAwarenessContext", "ptr", -4, "ptr")
     target := GetTargetRect()
@@ -1213,7 +1293,7 @@ ShowModeFlash(label, glyph, accentHex := "60A5FA", durationMs := 1000) {
     FlashGui.MarginY := 10
     ApplyWin11RoundedCorners(FlashGui.Hwnd)
 
-    FlashGui.SetFont("s14 c" accentHex, "Segoe Fluent Icons")
+    FlashGui.SetFont("s14 c" accentHex, ICON_FONT)
     FlashGui.AddText("xm ym +0x200", glyph)
     FlashGui.SetFont("s12 Bold c" accentHex, "Segoe UI")
     FlashGui.AddText("x+10 yp +0x200", label)
@@ -1265,13 +1345,22 @@ GetCurrentLaunchSpec() {
     }
 }
 
+GetActiveStartupShortcutPath() {
+    global STARTUP_LNK, LEGACY_STARTUP_LNK
+    if FileExist(STARTUP_LNK)
+        return STARTUP_LNK
+    if FileExist(LEGACY_STARTUP_LNK)
+        return LEGACY_STARTUP_LNK
+    return ""
+}
+
 GetStartupShortcutInfo() {
-    global STARTUP_LNK
-    if !FileExist(STARTUP_LNK)
+    lnk := GetActiveStartupShortcutPath()
+    if (lnk = "")
         return ""
 
     try {
-        FileGetShortcut(STARTUP_LNK, &outTarget, &outDir, &outArgs)
+        FileGetShortcut(lnk, &outTarget, &outDir, &outArgs)
     } catch {
         return { mode: "Unknown/Corrupt", target: "", args: "", entryPath: "(unreadable shortcut)" }
     }
@@ -1301,15 +1390,17 @@ GetAutoStartState() {
 }
 
 WriteAutoStartShortcut(silent := false) {
-    global STARTUP_LNK, ICON_PATH
+    global STARTUP_LNK, LEGACY_STARTUP_LNK, ICON_PATH
     cur := GetCurrentLaunchSpec()
     iconFile := A_IsCompiled ? A_ScriptFullPath : (FileExist(ICON_PATH) ? ICON_PATH : "")
+    if FileExist(LEGACY_STARTUP_LNK)
+        try FileDelete(LEGACY_STARTUP_LNK)
     FileCreateShortcut(
         cur.target,
         STARTUP_LNK,
         cur.dir,
         cur.args,
-        "PoE2 21.5:9 Borderless & FancyZones Helper (" cur.mode ")",
+        "G9 Main Stage (" cur.mode ")",
         iconFile
     )
     RebuildTrayMenu()
@@ -1318,9 +1409,11 @@ WriteAutoStartShortcut(silent := false) {
 }
 
 RemoveAutoStartShortcut(silent := false) {
-    global STARTUP_LNK
+    global STARTUP_LNK, LEGACY_STARTUP_LNK
     if FileExist(STARTUP_LNK)
-        FileDelete(STARTUP_LNK)
+        try FileDelete(STARTUP_LNK)
+    if FileExist(LEGACY_STARTUP_LNK)
+        try FileDelete(LEGACY_STARTUP_LNK)
     RebuildTrayMenu()
     if !silent
         ShowModeFlash("Auto-Start OFF", Chr(0xE711), "94A3B8", 1200)
@@ -1350,7 +1443,7 @@ OverwriteAutoStartPrompt(isStartupCheck := false) {
         . "Registered path: " ex.entryPath "`n`n"
         . "Overwrite the Windows auto-start entry to use this " cur.mode "?"
 
-    res := MsgBox(msg, "PoE2 Borderless - Auto-Start Conflict", "YesNo Icon!")
+    res := MsgBox(msg, "G9 Main Stage - Auto-Start Conflict", "YesNo Icon!")
     if (res = "Yes") {
         WriteAutoStartShortcut()
     } else {
@@ -1359,7 +1452,7 @@ OverwriteAutoStartPrompt(isStartupCheck := false) {
 }
 
 ; ============================================================================
-; Borderless Toggle (DPI-Aware Physical Pixels, Left/Right Taskbar Aware)
+; Borderless & Auto-Stage (DPI-Aware, Left/Right Taskbar & UIPI Safe)
 ; ============================================================================
 
 GetTargetRect() {
@@ -1372,19 +1465,26 @@ GetTargetRect() {
 
     monW := monR - monL
     workW := workR - workL
+    workH := workB - workT
+
+    w := Min(TARGET_W, workW)
+    h := TARGET_H
 
     if (CENTER_MODE = "workarea") {
-        x := workL + Round((workW - TARGET_W) / 2)
+        x := workL + Round((workW - w) / 2)
     } else {
-        x := monL + Round((monW - TARGET_W) / 2)
+        x := monL + Round((monW - w) / 2)
     }
 
     if (x < workL)
         x := workL
-    if (x + TARGET_W > workR)
-        x := workR - TARGET_W
+    if (x + w > workR)
+        x := workR - w
 
-    return { x: x, y: monT, w: TARGET_W, h: TARGET_H }
+    ; Vertically center if stage height is smaller than WorkingArea; otherwise align to workT
+    y := (h < workH) ? (workT + Round((workH - h) / 2)) : workT
+
+    return { x: x, y: y, w: w, h: h }
 }
 
 GetAutoStageRule(hwnd) {
@@ -1414,12 +1514,12 @@ MaybeAutoStageWindow(hwnd) {
     if !IsObject(rule)
         return false
 
-    ; Some apps (e.g. Firefox/Zen Gecko windows) fire foreground before setting title or
-    ; restoring session bounds. Retry briefly until the window is ready, then verify settle.
     if IsSwitchableAppWindow(hwnd) {
-        ApplyStageToWindow(hwnd, rule.borderless, rule.borderless ? "Auto-Staged" : "Auto-Snapped")
-        ScheduleAutoStageVerify(hwnd, rule.borderless, 600)
-        return true
+        if ApplyStageToWindow(hwnd, rule.borderless, rule.borderless ? "Auto-Staged" : "Auto-Snapped") {
+            ScheduleAutoStageVerify(hwnd, rule.borderless, 600)
+            return true
+        }
+        return false
     }
 
     PendingAutoStage[hwnd] := { attempts: 1, borderless: rule.borderless }
@@ -1441,12 +1541,12 @@ RetryPendingAutoStage(hwnd) {
 
     if IsSwitchableAppWindow(hwnd) {
         PendingAutoStage.Delete(hwnd)
-        ApplyStageToWindow(hwnd, entry.borderless, entry.borderless ? "Auto-Staged" : "Auto-Snapped")
-        ScheduleAutoStageVerify(hwnd, entry.borderless, 600)
+        if ApplyStageToWindow(hwnd, entry.borderless, entry.borderless ? "Auto-Staged" : "Auto-Snapped")
+            ScheduleAutoStageVerify(hwnd, entry.borderless, 600)
         return
     }
 
-    if (entry.attempts >= 12) { ; ~2.4s max wait
+    if (entry.attempts >= 12) {
         PendingAutoStage.Delete(hwnd)
         return
     }
@@ -1459,8 +1559,6 @@ ScheduleAutoStageVerify(hwnd, borderless := true, delayMs := 600) {
 }
 
 GetFrameCompensatedRect(hwnd, target) {
-    ; For framed/custom-chrome windows (Borderless=OFF), compensate for Windows' invisible
-    ; resize shadow border (DWMWA_EXTENDED_FRAME_BOUNDS) so visible edges sit flush like FancyZones.
     wr := Buffer(16, 0)
     ex := Buffer(16, 0)
     if (!DllCall("GetWindowRect", "ptr", hwnd, "ptr", wr)
@@ -1482,7 +1580,6 @@ GetFrameCompensatedRect(hwnd, target) {
 VerifyAutoStagedWindow(hwnd, borderless := true) {
     global SavedWindows
 
-    ; Only enforce if the window is still open and user didn't manually restore it via F13
     if (!SavedWindows.Has(hwnd) || !DllCall("IsWindow", "ptr", hwnd))
         return
 
@@ -1518,7 +1615,6 @@ VerifyAutoStagedWindow(hwnd, borderless := true) {
                 , "uint", 0x0064)
         }
     } else {
-        ; Framed/custom-chrome snap-only check: compare visible DWM extended frame bounds
         ex := Buffer(16, 0)
         if (DllCall("dwmapi\DwmGetWindowAttribute", "ptr", hwnd, "uint", 9, "ptr", ex, "uint", 16, "int") != 0)
             return
@@ -1541,12 +1637,21 @@ VerifyAutoStagedWindow(hwnd, borderless := true) {
 ToggleBorderless() {
     global SavedWindows
 
+    PruneStaleHwnds()
+
     hwnd := WinExist("A")
     if !hwnd
         return
 
-    cls := WinGetClass(hwnd)
-    if (cls = "Progman" || cls = "WorkerW" || cls = "Shell_TrayWnd" || cls = "Shell_SecondaryTrayWnd")
+    ; Ignore desktop, taskbar, and our own Settings / FancyZones GUIs
+    cls := ""
+    pid := 0
+    try {
+        cls := WinGetClass(hwnd)
+        pid := WinGetPID(hwnd)
+    }
+    if (pid = ProcessExist() || cls = "AutoHotkeyGUI"
+        || cls = "Progman" || cls = "WorkerW" || cls = "Shell_TrayWnd" || cls = "Shell_SecondaryTrayWnd")
         return
 
     if SavedWindows.Has(hwnd) {
@@ -1593,10 +1698,11 @@ ApplyStageToWindow(hwnd, stripBorders := true, labelPrefix := "Main Stage ON") {
     setLong := A_PtrSize = 8 ? "SetWindowLongPtr" : "SetWindowLong"
 
     if (WinGetMinMax(hwnd) = 1)
-        WinRestore(hwnd)
+        try WinRestore(hwnd)
 
     rect := Buffer(16, 0)
-    DllCall("GetWindowRect", "ptr", hwnd, "ptr", rect)
+    if !DllCall("GetWindowRect", "ptr", hwnd, "ptr", rect)
+        return false
     origX := NumGet(rect, 0, "int")
     origY := NumGet(rect, 4, "int")
     origW := NumGet(rect, 8, "int") - origX
@@ -1604,6 +1710,35 @@ ApplyStageToWindow(hwnd, stripBorders := true, labelPrefix := "Main Stage ON") {
 
     style   := DllCall(getLong, "ptr", hwnd, "int", GWL_STYLE, "ptr")
     exStyle := DllCall(getLong, "ptr", hwnd, "int", GWL_EXSTYLE, "ptr")
+
+    if stripBorders {
+        newStyle   := style & ~BORDER_MASK
+        newExStyle := exStyle & ~EX_MASK
+        DllCall("SetLastError", "uint", 0)
+        resStyle := DllCall(setLong, "ptr", hwnd, "int", GWL_STYLE, "ptr", newStyle, "ptr")
+        errStyle := A_LastError
+        if (resStyle = 0 && errStyle = 5) {
+            ShowModeFlash("Run as Admin to stage this window", Chr(0xE7BA), "F59E0B", 1800)
+            return false
+        }
+        DllCall(setLong, "ptr", hwnd, "int", GWL_EXSTYLE, "ptr", newExStyle, "ptr")
+        ok := DllCall("SetWindowPos", "ptr", hwnd, "ptr", 0
+            , "int", target.x, "int", target.y, "int", target.w, "int", target.h
+            , "uint", SWP_FLAGS)
+        if (!ok && A_LastError = 5) {
+            ShowModeFlash("Run as Admin to stage this window", Chr(0xE7BA), "F59E0B", 1800)
+            return false
+        }
+    } else {
+        comp := GetFrameCompensatedRect(hwnd, target)
+        ok := DllCall("SetWindowPos", "ptr", hwnd, "ptr", 0
+            , "int", comp.x, "int", comp.y, "int", comp.w, "int", comp.h
+            , "uint", SWP_FLAGS)
+        if (!ok && A_LastError = 5) {
+            ShowModeFlash("Run as Admin to stage this window", Chr(0xE7BA), "F59E0B", 1800)
+            return false
+        }
+    }
 
     SavedWindows[hwnd] := {
         style: style,
@@ -1616,24 +1751,10 @@ ApplyStageToWindow(hwnd, stripBorders := true, labelPrefix := "Main Stage ON") {
     }
     AutoStagedHwnds[hwnd] := true
 
-    if stripBorders {
-        newStyle   := style & ~BORDER_MASK
-        newExStyle := exStyle & ~EX_MASK
-        DllCall(setLong, "ptr", hwnd, "int", GWL_STYLE, "ptr", newStyle, "ptr")
-        DllCall(setLong, "ptr", hwnd, "int", GWL_EXSTYLE, "ptr", newExStyle, "ptr")
-        DllCall("SetWindowPos", "ptr", hwnd, "ptr", 0
-            , "int", target.x, "int", target.y, "int", target.w, "int", target.h
-            , "uint", SWP_FLAGS)
-    } else {
-        comp := GetFrameCompensatedRect(hwnd, target)
-        DllCall("SetWindowPos", "ptr", hwnd, "ptr", 0
-            , "int", comp.x, "int", comp.y, "int", comp.w, "int", comp.h
-            , "uint", SWP_FLAGS)
-    }
-
     GlobalOverride := false
     LastFocusInStage := true
     ShowModeFlash(labelPrefix " (" target.w "x" target.h ")", Chr(0xE7F4), AccentTextHex, 1100)
+    return true
 }
 
 ; ============================================================================
@@ -1645,7 +1766,7 @@ RunFancyZonesManager(action) {
 
     isTempPs := false
     if A_IsCompiled {
-        psScript := A_Temp "\poe2_fz_manager_" A_TickCount ".ps1"
+        psScript := A_Temp "\g9_fz_manager_" A_TickCount ".ps1"
         FileInstall("fancyzones_manager.ps1", psScript, 1)
         isTempPs := true
     } else {
@@ -1654,7 +1775,7 @@ RunFancyZonesManager(action) {
             return "ERROR: Missing helper script:`r`n" psScript
     }
 
-    tmpFile := A_Temp "\poe2_fz_status_" A_TickCount ".txt"
+    tmpFile := A_Temp "\g9_fz_status_" A_TickCount ".txt"
     cmd := 'powershell.exe -NoProfile -ExecutionPolicy Bypass -File "' psScript '"'
         . ' -Action ' action
         . ' -TargetW ' TARGET_W
@@ -1683,7 +1804,7 @@ ShowFancyZonesGui(initialAction := "Check") {
         try StatusGui.Destroy()
     }
 
-    StatusGui := Gui("+AlwaysOnTop -MinimizeBox", "PoE2 21.5:9 - FancyZones Check & Sync")
+    StatusGui := Gui("+AlwaysOnTop -MinimizeBox", "G9 Main Stage - FancyZones Check & Sync")
     StatusGui.SetFont("s10", "Consolas")
     StatusEdit := StatusGui.AddEdit("w680 r22 ReadOnly -Wrap +HScroll", "Checking FancyZones...")
 

@@ -29,17 +29,17 @@ Built originally for streaming **Path of Exile 2** on a 49" Samsung Odyssey G9 (
 
 ## Features
 
-- **Main Stage Borderless Toggle (`F13`):** Strips title bar & borders and snaps the active window to your configured Main Stage (`3440×1440` default, DPI-aware physical pixels). Press again to restore original borders and position.
-- **Auto-Stage on Launch (Per-App Table):** Automatically stages listed apps on launch with a per-app **Borderless** checkbox:
+- **Main Stage Borderless Toggle (`Ctrl + Alt + B`):** Strips title bar & borders and snaps the active window to your configured Main Stage (`3440×1440` default, DPI-aware physical pixels). Press again to restore original borders and position.
+- **Auto-Stage on Launch (Per-App Table + Running App Picker):** Automatically stages listed apps on launch with a per-app **Borderless** checkbox and a dropdown of currently running apps:
   - **Checked** (e.g., `PathOfExileSteam.exe`, `PathOfExile.exe`) → strips title bar & borders and snaps to `3440×1440`.
   - **Unchecked** (e.g., custom-chrome browsers like `zen.exe`, `chrome.exe`, `firefox.exe`) → keeps native custom window chrome intact and snaps flush using `DWMWA_EXTENDED_FRAME_BOUNDS` shadow-frame compensation.
 - **Main Stage-Scoped `Alt+Tab` (Native Live DWM Previews):**
   - Inside the Main Stage, `Alt+Tab` cycles **only** through Main Stage windows—skipping left/right sidebars, chat, and OBS projectors on other monitors.
   - Uses Windows' native `DwmRegisterThumbnail` API for live, aspect-ratio-preserved window previews (`Normal` or `Compact` card sizes), clickable cards with 12 px mouse-drift deadzone, separated keyboard selection ring vs. mouse hover highlight, and live **Windows Accent Color** sync (`WM_DWMCOLORIZATIONCOLORCHANGED`).
-  - Clicking any outside window—or pressing **`F14`**—flashes a rounded **`Global`** badge and restores native Windows `Alt+Tab` immediately. Returning to a Main Stage window re-arms Main Stage mode automatically.
+  - Clicking any outside window—or pressing **`Ctrl + Alt + G`**—flashes a rounded **`Global`** badge and restores native Windows `Alt+Tab` immediately. Returning to a Main Stage window re-arms Main Stage mode automatically.
 - **PowerToys FancyZones Checker & AHK-Managed Sync (`Ctrl + Alt + Shift + F`):**
-  - Verifies your active FancyZones layout against your physical monitor resolution, DPI scaling, and docked taskbar (`WorkingArea`), showing exact pixel deltas.
-  - One-click sync creates/updates **`PoE2 21.5:9 (AHK Managed)`** in PowerToys (`custom-layouts.json` / `applied-layouts.json`, preserving all existing layouts with automatic `.bak` backups).
+  - Verifies your active FancyZones layout against your physical primary monitor resolution, DPI scaling, and docked taskbar (`WorkingArea`), showing exact pixel deltas.
+  - One-click sync creates/updates **`G9 Main Stage (AHK Managed)`** in PowerToys (`custom-layouts.json` / `applied-layouts.json`, preserving all existing layouts with automatic `.bak` backups).
 - **Left / Right Vertical Taskbar Support:** Dynamically reads `WorkingArea` so a docked Left or Right taskbar (e.g., via Windhawk, ExplorerPatcher, or StartAllBack) trims only its side zone while keeping your Main Stage dead-center on the curved G9 (or centered in `WorkingArea` for equal sidebars).
 - **Clean Native Tray & Settings UI:** Custom multi-size `app.ico`, default AHK tray menu removed, unified rounded dark flash cards (zero tooltips), and native **Start with Windows** auto-start with automatic **Script (`.ahk`) vs. Packed EXE (`.exe`)** conflict detection.
 
@@ -55,24 +55,28 @@ Built originally for streaming **Path of Exile 2** on a 49" Samsung Odyssey G9 (
 
 ## Quick Start
 
-1. Run `borderless_toggle.ahk` (or the compiled `dist\borderless_toggle.exe`).
+1. Download **`borderless_toggle.exe`** (plus `SHA256SUMS.txt`) from [**GitHub Releases**](https://github.com/peter-pakanun/g9-borderless/releases/latest) — *or* clone the repo and run `borderless_toggle.ahk` directly with AutoHotkey v2.
 2. Set your game's Display Mode to **Windowed**.
-3. Double-click the tray icon (or right-click → **`Settings...`**) to pick a Main Stage preset, configure Auto-Stage apps, or customize hotkeys.
+3. Double-click the tray icon (or right-click → **`Settings...`**) to pick a Main Stage preset, add Auto-Stage apps, or customize hotkeys.
 
 ### Default Hotkeys
 
 | Hotkey | Action |
 | --- | --- |
-| **`F13`** | Toggle borderless Main Stage on the active window (press again to restore). |
-| **`F14`** | Toggle **Global / Main Stage** mode for `Alt+Tab` (flashes **`Global`** / **`Main Stage`**). |
-| **`Alt + Tab`** *(in Main Stage)* | Live DWM window-preview switcher for Main Stage windows only. Clicking outside or pressing `F14` restores native global `Alt+Tab`. |
+| **`Ctrl + Alt + B`** | Toggle borderless Main Stage on the active window (press again to restore). |
+| **`Ctrl + Alt + G`** | Toggle **Global / Main Stage** mode for `Alt+Tab` (flashes **`Global`** / **`Main Stage`**). |
+| **`Alt + Tab`** *(in Main Stage)* | Live DWM window-preview switcher for Main Stage windows only. Clicking outside or pressing `Ctrl + Alt + G` restores native global `Alt+Tab`. |
 | **`Ctrl + Alt + Shift + F`** | Open the **FancyZones Check & Sync** window. |
 
-> **Why not `Win + Alt + B`?** Windows 11 reserves `Win + Alt + B` to toggle HDR on/off (Settings warns you if you try to bind it).
+> **Tips & Important Windows Notes:**
+> - **Stream Deck / QMK / macro pad users:** You can rebind the Borderless and Global hotkeys to **`F13` / `F14`** (or any key combo) inside **Settings...**.
+> - **Why not `Win + Alt + B`?** Windows 11 reserves `Win + Alt + B` to toggle HDR on/off (Settings warns if you bind it).
+> - **Taskbar height on Windows 11:** For full `1440p` vertical stage height, either enable taskbar **auto-hide** or dock a **Left/Right vertical taskbar** (e.g., via Windhawk's *Vertical Taskbar for Windows 11*, ExplorerPatcher, or StartAllBack).
+> - **Elevated (Administrator) games:** Windows UIPI blocks unelevated tools from moving Administrator windows—if you see the *"Run as Admin to stage this window"* warning, run `borderless_toggle.exe` as Administrator (or run `.ahk` via `AutoHotkey64_UIA.exe`).
 
 ### Stage Resolution Presets (Settings UI)
 
-Configurable without editing code (saved to `%AppData%\PoE2Borderless\settings.ini`):
+Configurable without editing code (saved to `%AppData%\G9MainStage\settings.ini`):
 
 - `3440 × 1440` — **PoE 2 exact `21.5:9`** on 49" 32:9 (`5120×1440` → `840 | 3440 | 840 px`, scales 3/4 to `2580×1080`)
 - `3360 × 1440` — Standard `21:9` on 49" 32:9 (`5120×1440` → `880 | 3360 | 880 px`)
