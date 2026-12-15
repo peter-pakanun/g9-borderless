@@ -57,7 +57,7 @@ Right-click the tray icon → **`Settings...`** (or double-click the tray icon) 
 
 - **Main Stage Alt+Tab:** Enable/disable stage-scoped `Alt+Tab`.
 - **Start with Windows:** Toggle auto-start (with Script vs. Packed EXE conflict detection and one-click overwrite).
-- **Auto-Stage on Launch:** Automatically strips borders and snaps listed processes (default: `PathOfExileSteam.exe, PathOfExile.exe`) to the `3440×1440` Main Stage the first time their window takes focus. Pressing `F13` still restores normal windowed mode without fighting you until restart.
+- **Auto-Stage on Launch:** Table with per-app **Borderless** checkboxes—checked apps (e.g., `PathOfExileSteam.exe`) strip their title bar and snap to `3440×1440`; unchecked apps (e.g., custom-chrome browsers like `zen.exe`) keep their native chrome and snap flush via `DWMWA_EXTENDED_FRAME_BOUNDS` compensation. Pressing `F13` still restores normal position/style without fighting you until restart.
 - **Alt+Tab Preview Size:** **`Normal`** (Windows 11 native thumbnail scale, `480×220` live DWM previews) or **`Compact`** (`304×140`).
 - **Taskbar Center Mode:** **`Monitor Center`** (keeps PoE 2 dead-center on the curved G9) or **`Working Area`** (equalizes left/right sidebars).
 - **Configurable Hotkeys:** Customize **Borderless Stage** (`F13`), **Global / Stage** (`F14`), and **FancyZones Check** (`Ctrl+Alt+Shift+F`) with any combination of `Ctrl / Alt / Shift / Win` + key.

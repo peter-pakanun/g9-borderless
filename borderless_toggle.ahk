@@ -29,7 +29,11 @@ global CENTER_MODE := "monitor"          ; "monitor" | "workarea"
 global StageAltTabEnabled := true
 global PreviewSize := "Normal"           ; "Normal" | "Compact"
 global AutoStageEnabled := true
-global AutoStageApps := "PathOfExileSteam.exe, PathOfExile.exe"
+; Array of { proc: "Name.exe", borderless: true/false }
+global AutoStageRules := [
+    { proc: "PathOfExileSteam.exe", borderless: true },
+    { proc: "PathOfExile.exe", borderless: true }
+]
 global HkBorderless := "F13"
 global HkGlobal := "F14"
 global HkFancyZones := "^+!f"
@@ -140,9 +144,32 @@ RebuildTrayMenu() {
 ; Settings Persistence & Dynamic Hotkey Registration
 ; ============================================================================
 
+ParseAutoStageRules(rulesStr) {
+    rules := []
+    for rawEntry in StrSplit(rulesStr, "|") {
+        entry := Trim(rawEntry)
+        if (entry = "")
+            continue
+        parts := StrSplit(entry, ":")
+        proc := Trim(parts[1])
+        if (proc = "")
+            continue
+        borderless := (parts.Length >= 2) ? (Trim(parts[2]) != "0") : true
+        rules.Push({ proc: proc, borderless: borderless })
+    }
+    return rules
+}
+
+SerializeAutoStageRules(rules) {
+    out := ""
+    for i, r in rules
+        out .= (i > 1 ? "|" : "") r.proc ":" (r.borderless ? "1" : "0")
+    return out
+}
+
 LoadSettings() {
     global SETTINGS_INI, CENTER_MODE, StageAltTabEnabled, PreviewSize
-    global AutoStageEnabled, AutoStageApps
+    global AutoStageEnabled, AutoStageRules
     global HkBorderless, HkGlobal, HkFancyZones
 
     if !FileExist(SETTINGS_INI)
@@ -152,10 +179,31 @@ LoadSettings() {
     StageAltTabEnabled := IniRead(SETTINGS_INI, "General", "MainStageAltTab", "1") = "1"
     PreviewSize        := IniRead(SETTINGS_INI, "General", "PreviewSize", PreviewSize)
     AutoStageEnabled   := IniRead(SETTINGS_INI, "AutoStage", "Enabled", "1") = "1"
-    AutoStageApps      := IniRead(SETTINGS_INI, "AutoStage", "Apps", AutoStageApps)
     HkBorderless       := IniRead(SETTINGS_INI, "Hotkeys", "Borderless", HkBorderless)
     HkGlobal           := IniRead(SETTINGS_INI, "Hotkeys", "Global", HkGlobal)
     HkFancyZones       := IniRead(SETTINGS_INI, "Hotkeys", "FancyZones", HkFancyZones)
+
+    rawRules := IniRead(SETTINGS_INI, "AutoStage", "Rules", "")
+    if (rawRules != "") {
+        AutoStageRules := ParseAutoStageRules(rawRules)
+    } else {
+        ; Migrate legacy comma-separated Apps list if present
+        legacyApps := IniRead(SETTINGS_INI, "AutoStage", "Apps", "")
+        if (legacyApps != "") {
+            migrated := []
+            for rawItem in StrSplit(legacyApps, ",") {
+                p := Trim(rawItem)
+                if (p = "")
+                    continue
+                ; Keep custom-chrome browsers non-borderless by default on migration
+                isCustomChrome := (StrLower(p) = "zen.exe" || StrLower(p) = "firefox.exe"
+                    || StrLower(p) = "chrome.exe" || StrLower(p) = "msedge.exe" || StrLower(p) = "brave.exe")
+                migrated.Push({ proc: p, borderless: !isCustomChrome })
+            }
+            if (migrated.Length > 0)
+                AutoStageRules := migrated
+        }
+    }
 
     if (CENTER_MODE != "monitor" && CENTER_MODE != "workarea")
         CENTER_MODE := "monitor"
@@ -165,7 +213,7 @@ LoadSettings() {
 
 SaveSettings() {
     global SETTINGS_DIR, SETTINGS_INI, CENTER_MODE, StageAltTabEnabled, PreviewSize
-    global AutoStageEnabled, AutoStageApps
+    global AutoStageEnabled, AutoStageRules
     global HkBorderless, HkGlobal, HkFancyZones
 
     if !DirExist(SETTINGS_DIR)
@@ -175,7 +223,7 @@ SaveSettings() {
     IniWrite(StageAltTabEnabled ? "1" : "0", SETTINGS_INI, "General", "MainStageAltTab")
     IniWrite(PreviewSize, SETTINGS_INI, "General", "PreviewSize")
     IniWrite(AutoStageEnabled ? "1" : "0", SETTINGS_INI, "AutoStage", "Enabled")
-    IniWrite(AutoStageApps, SETTINGS_INI, "AutoStage", "Apps")
+    IniWrite(SerializeAutoStageRules(AutoStageRules), SETTINGS_INI, "AutoStage", "Rules")
     IniWrite(HkBorderless, SETTINGS_INI, "Hotkeys", "Borderless")
     IniWrite(HkGlobal, SETTINGS_INI, "Hotkeys", "Global")
     IniWrite(HkFancyZones, SETTINGS_INI, "Hotkeys", "FancyZones")
@@ -307,7 +355,7 @@ GetHotkeyChoices() {
 
 ShowSettingsGui() {
     global SettingsGui, StageAltTabEnabled, PreviewSize, CENTER_MODE
-    global AutoStageEnabled, AutoStageApps
+    global AutoStageEnabled, AutoStageRules
     global HkBorderless, HkGlobal, HkFancyZones
 
     if IsObject(SettingsGui) {
@@ -345,17 +393,31 @@ ShowSettingsGui() {
     SettingsGui.AddText("x30 y+10 w135 +0x200", "Taskbar Center Mode:")
     ddlCenter := SettingsGui.AddDropDownList("x+8 yp-2 w225 Choose" (CENTER_MODE = "monitor" ? 1 : 2), ["Monitor Center (Curved G9)", "Working Area (Equal Sidebars)"])
 
-    ; --- Auto-Stage on Launch ---
+    ; --- Auto-Stage on Launch (Table with per-app Borderless checkbox) ---
     gbBeh.GetPos(&bx, &by, &bw, &bh)
     asTop := by + bh + 14
 
     SettingsGui.SetFont("s9 Bold", "Segoe UI")
-    gbAutoStage := SettingsGui.AddGroupBox("x16 y" asTop " w476 h92", "Auto-Stage on Launch")
+    gbAutoStage := SettingsGui.AddGroupBox("x16 y" asTop " w476 h204", "Auto-Stage on Launch")
     SettingsGui.SetFont("s9 Norm", "Segoe UI")
 
-    cbAutoStage := SettingsGui.AddCheckbox("x30 y" (asTop + 24) " Checked" (AutoStageEnabled ? 1 : 0), "Auto-apply Borderless Main Stage when listed apps launch")
-    SettingsGui.AddText("x30 y+12 w115 +0x200", "Process names:")
-    edAutoApps := SettingsGui.AddEdit("x+8 yp-2 w325", AutoStageApps)
+    cbAutoStage := SettingsGui.AddCheckbox("x30 y" (asTop + 24) " Checked" (AutoStageEnabled ? 1 : 0), "Auto-snap listed apps to Main Stage on launch (check = strip borders)")
+
+    lvRules := SettingsGui.AddListView("x30 y+8 w448 r5 Checked Grid -Multi", ["Borderless", "Process (.exe)"])
+    for r in AutoStageRules {
+        lvRules.Add(r.borderless ? "Check" : "", "", r.proc)
+    }
+    lvRules.ModifyCol(1, 82)
+    lvRules.ModifyCol(2, 344)
+
+    edNewProc := SettingsGui.AddEdit("x30 y+8 w210")
+    SendMessage(0x1501, 1, StrPtr("e.g. zen.exe"), edNewProc.Hwnd) ; EM_SETCUEBANNER placeholder
+    cbNewBorderless := SettingsGui.AddCheckbox("x+8 yp+4 Checked", "Borderless")
+    btnAddRule := SettingsGui.AddButton("x+8 yp-5 w64 h25", "Add")
+    btnDelRule := SettingsGui.AddButton("x+6 yp w72 h25", "Remove")
+
+    btnAddRule.OnEvent("Click", (*) => AddAutoStageRow(lvRules, edNewProc, cbNewBorderless))
+    btnDelRule.OnEvent("Click", (*) => RemoveAutoStageRow(lvRules))
 
     ; --- Hotkeys ---
     gbAutoStage.GetPos(&ax, &ay, &aw, &ah)
@@ -375,11 +437,39 @@ ShowSettingsGui() {
     btnSave := SettingsGui.AddButton("x16 y" (hy + hh + 14) " w130 h30 Default", "Save && Apply")
     btnCancel := SettingsGui.AddButton("x+10 yp w90 h30", "Cancel")
 
-    btnSave.OnEvent("Click", (*) => ApplySettingsFromGui(cbStage, cbAuto, ddlSize, ddlCenter, cbAutoStage, edAutoApps, rowB, rowG, rowF))
+    btnSave.OnEvent("Click", (*) => ApplySettingsFromGui(cbStage, cbAuto, ddlSize, ddlCenter, cbAutoStage, lvRules, rowB, rowG, rowF))
     btnCancel.OnEvent("Click", (*) => SettingsGui.Destroy())
     SettingsGui.OnEvent("Escape", (*) => SettingsGui.Destroy())
 
     SettingsGui.Show("AutoSize Center")
+}
+
+AddAutoStageRow(lv, edProc, cbBorderless) {
+    proc := Trim(edProc.Value)
+    if (proc = "")
+        return
+    if !RegExMatch(proc, "i)\.exe$")
+        proc .= ".exe"
+
+    ; Prevent duplicate process names
+    Loop lv.GetCount() {
+        if (StrLower(lv.GetText(A_Index, 2)) = StrLower(proc)) {
+            lv.Modify(A_Index, cbBorderless.Value ? "Check Select Focus" : "-Check Select Focus")
+            edProc.Value := ""
+            return
+        }
+    }
+
+    lv.Add(cbBorderless.Value ? "Check" : "", "", proc)
+    edProc.Value := ""
+}
+
+RemoveAutoStageRow(lv) {
+    sel := lv.GetNext(0, "Focused")
+    if !sel
+        sel := lv.GetNext(0)
+    if sel
+        lv.Delete(sel)
 }
 
 AddHotkeyRow(g, label, currentHk, keyChoices, xPos, yOpt) {
@@ -394,9 +484,9 @@ AddHotkeyRow(g, label, currentHk, keyChoices, xPos, yOpt) {
     return { ctrl: cbCtrl, alt: cbAlt, shift: cbShift, win: cbWin, key: cmbKey }
 }
 
-ApplySettingsFromGui(cbStage, cbAuto, ddlSize, ddlCenter, cbAutoStage, edAutoApps, rowB, rowG, rowF) {
+ApplySettingsFromGui(cbStage, cbAuto, ddlSize, ddlCenter, cbAutoStage, lvRules, rowB, rowG, rowF) {
     global SettingsGui, StageAltTabEnabled, GlobalOverride, PreviewSize, CENTER_MODE
-    global AutoStageEnabled, AutoStageApps
+    global AutoStageEnabled, AutoStageRules
     global HkBorderless, HkGlobal, HkFancyZones
 
     newB := BuildHotkey(rowB.ctrl.Value, rowB.alt.Value, rowB.shift.Value, rowB.win.Value, rowB.key.Text)
@@ -429,7 +519,18 @@ ApplySettingsFromGui(cbStage, cbAuto, ddlSize, ddlCenter, cbAutoStage, edAutoApp
     PreviewSize := ddlSize.Text
     CENTER_MODE := (ddlCenter.Value = 1) ? "monitor" : "workarea"
     AutoStageEnabled := (cbAutoStage.Value = 1)
-    AutoStageApps := Trim(edAutoApps.Value)
+
+    newRules := []
+    Loop lvRules.GetCount() {
+        idx := A_Index
+        proc := Trim(lvRules.GetText(idx, 2))
+        if (proc != "") {
+            isChecked := (lvRules.GetNext(idx - 1, "Checked") = idx)
+            newRules.Push({ proc: proc, borderless: isChecked })
+        }
+    }
+    AutoStageRules := newRules
+
     HkBorderless := newB
     HkGlobal := newG
     HkFancyZones := newF
@@ -1220,22 +1321,21 @@ GetTargetRect() {
     return { x: x, y: monT, w: TARGET_W, h: TARGET_H }
 }
 
-IsAutoStageProcess(hwnd) {
-    global AutoStageEnabled, AutoStageApps
-    if (!AutoStageEnabled || AutoStageApps = "")
-        return false
+GetAutoStageRule(hwnd) {
+    global AutoStageEnabled, AutoStageRules
+    if (!AutoStageEnabled || AutoStageRules.Length = 0)
+        return ""
 
     procName := ""
     try procName := WinGetProcessName(hwnd)
     if (procName = "")
-        return false
+        return ""
 
-    for rawItem in StrSplit(AutoStageApps, ",") {
-        item := Trim(rawItem)
-        if (item != "" && StrLower(item) = StrLower(procName))
-            return true
+    for rule in AutoStageRules {
+        if (StrLower(rule.proc) = StrLower(procName))
+            return rule
     }
-    return false
+    return ""
 }
 
 MaybeAutoStageWindow(hwnd) {
@@ -1243,18 +1343,20 @@ MaybeAutoStageWindow(hwnd) {
 
     if (AutoStagedHwnds.Has(hwnd) || SavedWindows.Has(hwnd) || PendingAutoStage.Has(hwnd))
         return false
-    if !IsAutoStageProcess(hwnd)
+
+    rule := GetAutoStageRule(hwnd)
+    if !IsObject(rule)
         return false
 
     ; Some apps (e.g. Firefox/Zen Gecko windows) fire foreground before setting title or
     ; restoring session bounds. Retry briefly until the window is ready, then verify settle.
     if IsSwitchableAppWindow(hwnd) {
-        ApplyBorderlessToWindow(hwnd, "Auto-Staged")
-        ScheduleAutoStageVerify(hwnd, 600)
+        ApplyStageToWindow(hwnd, rule.borderless, rule.borderless ? "Auto-Staged" : "Auto-Snapped")
+        ScheduleAutoStageVerify(hwnd, rule.borderless, 600)
         return true
     }
 
-    PendingAutoStage[hwnd] := 1
+    PendingAutoStage[hwnd] := { attempts: 1, borderless: rule.borderless }
     SetTimer(() => RetryPendingAutoStage(hwnd), -200)
     return false
 }
@@ -1265,6 +1367,7 @@ RetryPendingAutoStage(hwnd) {
     if !PendingAutoStage.Has(hwnd)
         return
 
+    entry := PendingAutoStage[hwnd]
     if (!DllCall("IsWindow", "ptr", hwnd) || AutoStagedHwnds.Has(hwnd) || SavedWindows.Has(hwnd)) {
         PendingAutoStage.Delete(hwnd)
         return
@@ -1272,25 +1375,45 @@ RetryPendingAutoStage(hwnd) {
 
     if IsSwitchableAppWindow(hwnd) {
         PendingAutoStage.Delete(hwnd)
-        ApplyBorderlessToWindow(hwnd, "Auto-Staged")
-        ScheduleAutoStageVerify(hwnd, 600)
+        ApplyStageToWindow(hwnd, entry.borderless, entry.borderless ? "Auto-Staged" : "Auto-Snapped")
+        ScheduleAutoStageVerify(hwnd, entry.borderless, 600)
         return
     }
 
-    attempts := PendingAutoStage[hwnd]
-    if (attempts >= 12) { ; ~2.4s max wait
+    if (entry.attempts >= 12) { ; ~2.4s max wait
         PendingAutoStage.Delete(hwnd)
         return
     }
-    PendingAutoStage[hwnd] := attempts + 1
+    entry.attempts += 1
     SetTimer(() => RetryPendingAutoStage(hwnd), -200)
 }
 
-ScheduleAutoStageVerify(hwnd, delayMs := 600) {
-    SetTimer(() => VerifyAutoStagedWindow(hwnd), -delayMs)
+ScheduleAutoStageVerify(hwnd, borderless := true, delayMs := 600) {
+    SetTimer(() => VerifyAutoStagedWindow(hwnd, borderless), -delayMs)
 }
 
-VerifyAutoStagedWindow(hwnd) {
+GetFrameCompensatedRect(hwnd, target) {
+    ; For framed/custom-chrome windows (Borderless=OFF), compensate for Windows' invisible
+    ; resize shadow border (DWMWA_EXTENDED_FRAME_BOUNDS) so visible edges sit flush like FancyZones.
+    wr := Buffer(16, 0)
+    ex := Buffer(16, 0)
+    if (!DllCall("GetWindowRect", "ptr", hwnd, "ptr", wr)
+        || DllCall("dwmapi\DwmGetWindowAttribute", "ptr", hwnd, "uint", 9, "ptr", ex, "uint", 16, "int") != 0) {
+        return { x: target.x, y: target.y, w: target.w, h: target.h }
+    }
+    padL := Max(0, NumGet(ex, 0, "int") - NumGet(wr, 0, "int"))
+    padT := Max(0, NumGet(ex, 4, "int") - NumGet(wr, 4, "int"))
+    padR := Max(0, NumGet(wr, 8, "int") - NumGet(ex, 8, "int"))
+    padB := Max(0, NumGet(wr, 12, "int") - NumGet(ex, 12, "int"))
+    return {
+        x: target.x - padL,
+        y: target.y - padT,
+        w: target.w + padL + padR,
+        h: target.h + padT + padB
+    }
+}
+
+VerifyAutoStagedWindow(hwnd, borderless := true) {
     global SavedWindows
 
     ; Only enforce if the window is still open and user didn't manually restore it via F13
@@ -1300,32 +1423,52 @@ VerifyAutoStagedWindow(hwnd) {
     DllCall("SetThreadDpiAwarenessContext", "ptr", -4, "ptr")
     target := GetTargetRect()
 
-    rect := Buffer(16, 0)
-    if !DllCall("GetWindowRect", "ptr", hwnd, "ptr", rect)
-        return
-    curX := NumGet(rect, 0, "int")
-    curY := NumGet(rect, 4, "int")
-    curW := NumGet(rect, 8, "int") - curX
-    curH := NumGet(rect, 12, "int") - curY
+    if borderless {
+        rect := Buffer(16, 0)
+        if !DllCall("GetWindowRect", "ptr", hwnd, "ptr", rect)
+            return
+        curX := NumGet(rect, 0, "int")
+        curY := NumGet(rect, 4, "int")
+        curW := NumGet(rect, 8, "int") - curX
+        curH := NumGet(rect, 12, "int") - curY
 
-    getLong := A_PtrSize = 8 ? "GetWindowLongPtr" : "GetWindowLong"
-    setLong := A_PtrSize = 8 ? "SetWindowLongPtr" : "SetWindowLong"
-    style := DllCall(getLong, "ptr", hwnd, "int", -16, "ptr")
+        getLong := A_PtrSize = 8 ? "GetWindowLongPtr" : "GetWindowLong"
+        setLong := A_PtrSize = 8 ? "SetWindowLongPtr" : "SetWindowLong"
+        style := DllCall(getLong, "ptr", hwnd, "int", -16, "ptr")
 
-    needsStyle := (style & 0x00CF0000) != 0
-    needsPos := (curX != target.x || curY != target.y || curW != target.w || curH != target.h)
+        needsStyle := (style & 0x00CF0000) != 0
+        needsPos := (curX != target.x || curY != target.y || curW != target.w || curH != target.h)
 
-    if (needsStyle || needsPos) {
-        if (WinGetMinMax(hwnd) = 1)
-            WinRestore(hwnd)
-        if needsStyle {
-            exStyle := DllCall(getLong, "ptr", hwnd, "int", -20, "ptr")
-            DllCall(setLong, "ptr", hwnd, "int", -16, "ptr", style & ~0x00CF0000, "ptr")
-            DllCall(setLong, "ptr", hwnd, "int", -20, "ptr", exStyle & ~0x00020201, "ptr")
+        if (needsStyle || needsPos) {
+            if (WinGetMinMax(hwnd) = 1)
+                WinRestore(hwnd)
+            if needsStyle {
+                exStyle := DllCall(getLong, "ptr", hwnd, "int", -20, "ptr")
+                DllCall(setLong, "ptr", hwnd, "int", -16, "ptr", style & ~0x00CF0000, "ptr")
+                DllCall(setLong, "ptr", hwnd, "int", -20, "ptr", exStyle & ~0x00020201, "ptr")
+            }
+            DllCall("SetWindowPos", "ptr", hwnd, "ptr", 0
+                , "int", target.x, "int", target.y, "int", target.w, "int", target.h
+                , "uint", 0x0064)
         }
-        DllCall("SetWindowPos", "ptr", hwnd, "ptr", 0
-            , "int", target.x, "int", target.y, "int", target.w, "int", target.h
-            , "uint", 0x0064)
+    } else {
+        ; Framed/custom-chrome snap-only check: compare visible DWM extended frame bounds
+        ex := Buffer(16, 0)
+        if (DllCall("dwmapi\DwmGetWindowAttribute", "ptr", hwnd, "uint", 9, "ptr", ex, "uint", 16, "int") != 0)
+            return
+        visX := NumGet(ex, 0, "int")
+        visY := NumGet(ex, 4, "int")
+        visW := NumGet(ex, 8, "int") - visX
+        visH := NumGet(ex, 12, "int") - visY
+
+        if (Abs(visX - target.x) > 2 || Abs(visY - target.y) > 2 || Abs(visW - target.w) > 2 || Abs(visH - target.h) > 2) {
+            if (WinGetMinMax(hwnd) = 1)
+                WinRestore(hwnd)
+            comp := GetFrameCompensatedRect(hwnd, target)
+            DllCall("SetWindowPos", "ptr", hwnd, "ptr", 0
+                , "int", comp.x, "int", comp.y, "int", comp.w, "int", comp.h
+                , "uint", 0x0064)
+        }
     }
 }
 
@@ -1345,7 +1488,7 @@ ToggleBorderless() {
         return
     }
 
-    ApplyBorderlessToWindow(hwnd, "Main Stage ON")
+    ApplyStageToWindow(hwnd, true, "Main Stage ON")
 }
 
 RestoreBorderlessWindow(hwnd) {
@@ -1358,15 +1501,17 @@ RestoreBorderlessWindow(hwnd) {
     setLong := A_PtrSize = 8 ? "SetWindowLongPtr" : "SetWindowLong"
 
     state := SavedWindows.Delete(hwnd)
-    DllCall(setLong, "ptr", hwnd, "int", GWL_STYLE, "ptr", state.style, "ptr")
-    DllCall(setLong, "ptr", hwnd, "int", GWL_EXSTYLE, "ptr", state.exStyle, "ptr")
+    if state.borderless {
+        DllCall(setLong, "ptr", hwnd, "int", GWL_STYLE, "ptr", state.style, "ptr")
+        DllCall(setLong, "ptr", hwnd, "int", GWL_EXSTYLE, "ptr", state.exStyle, "ptr")
+    }
     DllCall("SetWindowPos", "ptr", hwnd, "ptr", 0
         , "int", state.x, "int", state.y, "int", state.w, "int", state.h
         , "uint", SWP_FLAGS)
-    ShowModeFlash("Borderless OFF (Restored)", Chr(0xE73F), "94A3B8", 1100)
+    ShowModeFlash(state.borderless ? "Borderless OFF (Restored)" : "Main Stage Restored", Chr(0xE73F), "94A3B8", 1100)
 }
 
-ApplyBorderlessToWindow(hwnd, labelPrefix := "Main Stage ON") {
+ApplyStageToWindow(hwnd, stripBorders := true, labelPrefix := "Main Stage ON") {
     global SavedWindows, AutoStagedHwnds, GlobalOverride, LastFocusInStage, AccentTextHex
 
     DllCall("SetThreadDpiAwarenessContext", "ptr", -4, "ptr")
@@ -1397,6 +1542,7 @@ ApplyBorderlessToWindow(hwnd, labelPrefix := "Main Stage ON") {
     SavedWindows[hwnd] := {
         style: style,
         exStyle: exStyle,
+        borderless: stripBorders,
         x: origX,
         y: origY,
         w: origW,
@@ -1404,14 +1550,20 @@ ApplyBorderlessToWindow(hwnd, labelPrefix := "Main Stage ON") {
     }
     AutoStagedHwnds[hwnd] := true
 
-    newStyle   := style & ~BORDER_MASK
-    newExStyle := exStyle & ~EX_MASK
-    DllCall(setLong, "ptr", hwnd, "int", GWL_STYLE, "ptr", newStyle, "ptr")
-    DllCall(setLong, "ptr", hwnd, "int", GWL_EXSTYLE, "ptr", newExStyle, "ptr")
-
-    DllCall("SetWindowPos", "ptr", hwnd, "ptr", 0
-        , "int", target.x, "int", target.y, "int", target.w, "int", target.h
-        , "uint", SWP_FLAGS)
+    if stripBorders {
+        newStyle   := style & ~BORDER_MASK
+        newExStyle := exStyle & ~EX_MASK
+        DllCall(setLong, "ptr", hwnd, "int", GWL_STYLE, "ptr", newStyle, "ptr")
+        DllCall(setLong, "ptr", hwnd, "int", GWL_EXSTYLE, "ptr", newExStyle, "ptr")
+        DllCall("SetWindowPos", "ptr", hwnd, "ptr", 0
+            , "int", target.x, "int", target.y, "int", target.w, "int", target.h
+            , "uint", SWP_FLAGS)
+    } else {
+        comp := GetFrameCompensatedRect(hwnd, target)
+        DllCall("SetWindowPos", "ptr", hwnd, "ptr", 0
+            , "int", comp.x, "int", comp.y, "int", comp.w, "int", comp.h
+            , "uint", SWP_FLAGS)
+    }
 
     GlobalOverride := false
     LastFocusInStage := true
