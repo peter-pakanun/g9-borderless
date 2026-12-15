@@ -114,13 +114,17 @@ $leftPx = $TargetX - $workL
 $centerPx = $TargetW
 $rightPx = $workR - ($TargetX + $TargetW)
 
-if ($leftPx -lt 0 -or $rightPx -lt 0 -or $centerPx -le 0) {
-    Fail-Report "Target region (X=$TargetX, W=$TargetW) does not fit inside WorkingArea (X=$workL, W=$workW)."
+if ($leftPx -le 0 -or $rightPx -le 0 -or $centerPx -le 0) {
+    Fail-Report "Stage width (${TargetW}px) leaves no space for Left/Right zones inside WorkingArea (${workW}px).`r`nChoose a smaller Stage preset in Settings (e.g. 2560x1440 for a 34`" 3440x1440 monitor)."
 }
 
 $expLeftPct = [int][math]::Round($leftPx / $workW * 10000.0)
 $expRightPct = [int][math]::Round($rightPx / $workW * 10000.0)
 $expCenterPct = 10000 - $expLeftPct - $expRightPct
+
+if ($expLeftPct -le 0 -or $expRightPct -le 0 -or $expCenterPct -le 0) {
+    Fail-Report "Computed FancyZones grid percentages [$expLeftPct, $expCenterPct, $expRightPct] are invalid for a 3-column layout.`r`nChoose a smaller Stage preset in Settings."
+}
 
 $expLeftActualPx = [int][math]::Round($workW * $expLeftPct / 10000.0)
 $expCenterActualPx = [int][math]::Round($workW * $expCenterPct / 10000.0)

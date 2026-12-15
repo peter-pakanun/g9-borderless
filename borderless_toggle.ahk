@@ -204,8 +204,8 @@ LoadSettings() {
     HkGlobal           := IniRead(SETTINGS_INI, "Hotkeys", "Global", HkGlobal)
     HkFancyZones       := IniRead(SETTINGS_INI, "Hotkeys", "FancyZones", HkFancyZones)
 
-    rawRules := IniRead(SETTINGS_INI, "AutoStage", "Rules", "")
-    if (rawRules != "") {
+    rawRules := IniRead(SETTINGS_INI, "AutoStage", "Rules", "__MISSING__")
+    if (rawRules != "__MISSING__") {
         AutoStageRules := ParseAutoStageRules(rawRules)
     } else {
         legacyApps := IniRead(SETTINGS_INI, "AutoStage", "Apps", "")
@@ -581,6 +581,9 @@ ApplySettingsFromGui(cbStage, cbAuto, edStageW, edStageH, ddlSize, ddlCenter, cb
     global SettingsGui, TARGET_W, TARGET_H, StageAltTabEnabled, GlobalOverride, PreviewSize, CENTER_MODE
     global AutoStageEnabled, AutoStageRules
     global HkBorderless, HkGlobal, HkFancyZones
+
+    ; Ensure validation MsgBox dialogs are owned by SettingsGui and never open behind +AlwaysOnTop
+    SettingsGui.Opt("+OwnDialogs")
 
     wNum := IsInteger(Trim(edStageW.Value)) ? Integer(Trim(edStageW.Value)) : 0
     hNum := IsInteger(Trim(edStageH.Value)) ? Integer(Trim(edStageH.Value)) : 0
