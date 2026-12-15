@@ -271,16 +271,18 @@ $status = if ($issues.Count -eq 0) {
 }
 
 $streamW = [int][math]::Round($TargetW * 1080.0 / $TargetH)
+$arNine = [math]::Round($TargetW / $TargetH * 9.0, 1)
+$arLabel = if ([math]::Abs($arNine - [math]::Round($arNine)) -lt 0.05) { "$([int][math]::Round($arNine)):9" } else { "${arNine}:9" }
 
 $lines = @(
-    "=== PoE2 21.5:9 FancyZones Status ==="
+    "=== Main Stage ($arLabel) FancyZones Status ==="
     "Result:          $status"
     ""
     "Monitor:         $activeMonitorLabel (${screenW}x${screenH} physical, ${dpiPct}% DPI)"
     "Working Area:    ${workW}x${workH} @ X=${workL}, Y=${workT}"
     "Taskbar:         $taskbarDesc"
     "Center Mode:     $CenterMode"
-    "PoE2 Target:     ${TargetW}x${TargetH} @ X=${TargetX}, Y=${TargetY}  (exact 21.5:9 -> ${streamW}x1080 stream)"
+    "Stage Target:    ${TargetW}x${TargetH} @ X=${TargetX}, Y=${TargetY}  ($arLabel -> ${streamW}x1080 stream)"
     "Target Zones:    ${expLeftActualPx} | ${expCenterActualPx} | ${expRightActualPx} px  (within WorkingArea)"
     "Target Grid %:   ${expLeftPct} | ${expCenterPct} | ${expRightPct}  (show-spacing: false)"
     ""

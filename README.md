@@ -1,8 +1,8 @@
 # G9 Main Stage — 32:9 Ultrawide Borderless, FancyZones Sync & Scoped Alt+Tab
 
-> Turn the center of a **32:9 Odyssey G9 (`5120×1440` / `7680×2160`)** into a true borderless **21.5:9 (`3440×1440`) Main Stage** — eliminates 32:9 black-bar VRAM/DWM lag, auto-syncs PowerToys FancyZones (including Left/Right vertical taskbars), and scopes `Alt+Tab` to Main Stage windows with native live DWM previews.
+> Turn the center of an **ultrawide monitor** — **32:9 Odyssey G9 (`5120×1440` / `7680×2160`)** or **34" 21.5:9 (`3440×1440`)** — into a true borderless **Main Stage** (`21.5:9` or `16:9`), eliminating black-bar VRAM/DWM lag, auto-syncing PowerToys FancyZones (including Left/Right vertical taskbars), and scoping `Alt+Tab` to Main Stage windows with native live DWM previews.
 
-Built originally for streaming **Path of Exile 2** on a 49" Samsung Odyssey G9 (`5120×1440`), and configurable for any 32:9 / ultrawide Main Stage preset (`21.5:9`, `21:9`, `16:9`, or `57" G9`).
+Built originally for streaming **Path of Exile 2** on a 49" Samsung Odyssey G9 (`5120×1440`), and supports **34" `3440×1440` ultrawides** (`2560×1440` 16:9 center stage with `440 px` sidebars), 21:9 1080p ultrawides (`1920×1080` center), and 57" G9 (`7680×2160`).
 
 ![32:9 Odyssey G9 3-column Main Stage layout with right vertical taskbar](docs/images/g9-layout.jpg)
 
@@ -74,11 +74,12 @@ Built originally for streaming **Path of Exile 2** on a 49" Samsung Odyssey G9 (
 
 Configurable without editing code (saved to `%AppData%\PoE2Borderless\settings.ini`):
 
-- `3440 × 1440` — **PoE 2 exact `21.5:9`** *(default, scales 3/4 cleanly to `2580×1080`)*
-- `3360 × 1440` — Standard `21:9` on 49" G9 (`5120×1440`)
-- `2560 × 1440` — Standard `16:9` on 49" G9 (`5120×1440`)
-- `5160 × 2160` — `21.5:9` on 57" G9 (`7680×2160`)
-- `3840 × 2160` — `16:9` on 57" G9 (`7680×2160`)
+- `3440 × 1440` — **PoE 2 exact `21.5:9`** on 49" 32:9 (`5120×1440` → `840 | 3440 | 840 px`, scales 3/4 to `2580×1080`)
+- `3360 × 1440` — Standard `21:9` on 49" 32:9 (`5120×1440` → `880 | 3360 | 880 px`)
+- `2560 × 1440` — **Standard `16:9`** on **34" 21.5:9** (`3440×1440` → `440 | 2560 | 440 px`) or 49" 32:9 (`5120×1440` → `1280 | 2560 | 1280 px`)
+- `1920 × 1080` — Standard `16:9` on 21:9 1080p (`2560×1080` → `320 | 1920 | 320 px`)
+- `5160 × 2160` — `21.5:9` on 57" 32:9 (`7680×2160`)
+- `3840 × 2160` — `16:9` on 57" 32:9 (`7680×2160`)
 - **Custom** — Any width × height
 
 ---

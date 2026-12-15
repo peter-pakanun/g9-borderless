@@ -367,11 +367,13 @@ GetStageResolutionPresetIdx(w, h) {
         return 2
     if (w = 2560 && h = 1440)
         return 3
-    if (w = 5160 && h = 2160)
+    if (w = 1920 && h = 1080)
         return 4
-    if (w = 3840 && h = 2160)
+    if (w = 5160 && h = 2160)
         return 5
-    return 6
+    if (w = 3840 && h = 2160)
+        return 6
+    return 7
 }
 
 OnStagePresetChanged(ddlPreset, edW, edH) {
@@ -379,8 +381,9 @@ OnStagePresetChanged(ddlPreset, edW, edH) {
         case 1: edW.Value := "3440", edH.Value := "1440"
         case 2: edW.Value := "3360", edH.Value := "1440"
         case 3: edW.Value := "2560", edH.Value := "1440"
-        case 4: edW.Value := "5160", edH.Value := "2160"
-        case 5: edW.Value := "3840", edH.Value := "2160"
+        case 4: edW.Value := "1920", edH.Value := "1080"
+        case 5: edW.Value := "5160", edH.Value := "2160"
+        case 6: edW.Value := "3840", edH.Value := "2160"
     }
 }
 
@@ -419,15 +422,16 @@ ShowSettingsGui() {
     }
 
     presets := [
-        "3440 x 1440  (PoE 2 — 21.5:9)",
-        "3360 x 1440  (Standard 21:9)",
-        "2560 x 1440  (Standard 16:9)",
-        "5160 x 2160  (57`" G9 — 21.5:9)",
-        "3840 x 2160  (57`" G9 — 16:9)",
+        "3440 x 1440  (PoE 2 21.5:9 on 49`" 32:9)",
+        "3360 x 1440  (21:9 on 49`" 32:9)",
+        "2560 x 1440  (16:9 on 34`" 21.5:9 / 49`" 32:9)",
+        "1920 x 1080  (16:9 on 21:9 1080p)",
+        "5160 x 2160  (21.5:9 on 57`" 32:9)",
+        "3840 x 2160  (16:9 on 57`" 32:9)",
         "Custom"
     ]
     SettingsGui.AddText("x30 y+14 w135 +0x200", "Main Stage Preset:")
-    ddlPreset := SettingsGui.AddDropDownList("x+8 yp-2 w225 Choose" GetStageResolutionPresetIdx(TARGET_W, TARGET_H), presets)
+    ddlPreset := SettingsGui.AddDropDownList("x+8 yp-2 w260 Choose" GetStageResolutionPresetIdx(TARGET_W, TARGET_H), presets)
 
     SettingsGui.AddText("x30 y+10 w135 +0x200", "Stage Width x Height:")
     edStageW := SettingsGui.AddEdit("x+8 yp-2 w70 Number", TARGET_W)
@@ -1020,6 +1024,11 @@ ShowStageSwitcherHud() {
 
     cardH := titleH + thumbH + pad * 2
     headerH := 26
+
+    ; Auto-clamp columns so the switcher always fits inside narrower 16:9 stages (e.g. 2560x1440 / 1920x1080)
+    availLogicalW := Round(target.w / (A_ScreenDPI / 96.0)) - 40
+    while (maxCols > 1 && (margin * 2 + maxCols * cardW + (maxCols - 1) * gap) > availLogicalW)
+        maxCols -= 1
 
     count := StageCycleList.Length
     cols := Min(count, maxCols)
