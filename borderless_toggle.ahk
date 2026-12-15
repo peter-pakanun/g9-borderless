@@ -6,12 +6,6 @@
 ; Use physical pixels regardless of Windows DPI scaling (e.g. 150%)
 DllCall("SetThreadDpiAwarenessContext", "ptr", -4, "ptr")
 
-; --- Core Target Dimensions (Physical Pixels on 5120x1440) ---
-; Exact 21.5:9 (3440x1440) for Path of Exile 2 (no letterbox/pillarbox).
-; Scales cleanly 4:3 (0.75x) down to 2580x1080 for streaming/encoding.
-TARGET_W := 3440
-TARGET_H := 1440
-
 ; AHK-managed PowerToys FancyZones profile (single source of truth)
 MANAGED_PROFILE_NAME := "PoE2 21.5:9 (AHK Managed)"
 MANAGED_PROFILE_UUID := "{706F6532-2159-4148-8B00-000000003440}"
@@ -25,6 +19,10 @@ STARTUP_LNK := A_Startup "\PoE2 Borderless Toggle.lnk"
 CONFLICT_MENU_LABEL := "Overwrite Auto-Start to Current Mode"
 
 ; --- Configurable Settings (loaded from settings.ini) ---
+; Exact 21.5:9 (3440x1440) for Path of Exile 2 (no letterbox/pillarbox).
+; Scales cleanly 4:3 (0.75x) down to 2580x1080 for streaming/encoding.
+global TARGET_W := 3440
+global TARGET_H := 1440
 global CENTER_MODE := "monitor"          ; "monitor" | "workarea"
 global StageAltTabEnabled := true
 global PreviewSize := "Normal"           ; "Normal" | "Compact"
@@ -168,12 +166,19 @@ SerializeAutoStageRules(rules) {
 }
 
 LoadSettings() {
-    global SETTINGS_INI, CENTER_MODE, StageAltTabEnabled, PreviewSize
+    global SETTINGS_INI, TARGET_W, TARGET_H, CENTER_MODE, StageAltTabEnabled, PreviewSize
     global AutoStageEnabled, AutoStageRules
     global HkBorderless, HkGlobal, HkFancyZones
 
     if !FileExist(SETTINGS_INI)
         return
+
+    wVal := IniRead(SETTINGS_INI, "General", "TargetW", TARGET_W)
+    hVal := IniRead(SETTINGS_INI, "General", "TargetH", TARGET_H)
+    if (IsInteger(wVal) && Integer(wVal) >= 640)
+        TARGET_W := Integer(wVal)
+    if (IsInteger(hVal) && Integer(hVal) >= 480)
+        TARGET_H := Integer(hVal)
 
     CENTER_MODE        := IniRead(SETTINGS_INI, "General", "CenterMode", CENTER_MODE)
     StageAltTabEnabled := IniRead(SETTINGS_INI, "General", "MainStageAltTab", "1") = "1"
@@ -212,13 +217,15 @@ LoadSettings() {
 }
 
 SaveSettings() {
-    global SETTINGS_DIR, SETTINGS_INI, CENTER_MODE, StageAltTabEnabled, PreviewSize
+    global SETTINGS_DIR, SETTINGS_INI, TARGET_W, TARGET_H, CENTER_MODE, StageAltTabEnabled, PreviewSize
     global AutoStageEnabled, AutoStageRules
     global HkBorderless, HkGlobal, HkFancyZones
 
     if !DirExist(SETTINGS_DIR)
         DirCreate(SETTINGS_DIR)
 
+    IniWrite(TARGET_W, SETTINGS_INI, "General", "TargetW")
+    IniWrite(TARGET_H, SETTINGS_INI, "General", "TargetH")
     IniWrite(CENTER_MODE, SETTINGS_INI, "General", "CenterMode")
     IniWrite(StageAltTabEnabled ? "1" : "0", SETTINGS_INI, "General", "MainStageAltTab")
     IniWrite(PreviewSize, SETTINGS_INI, "General", "PreviewSize")
@@ -353,8 +360,32 @@ GetHotkeyChoices() {
 ; Settings UI
 ; ============================================================================
 
+GetStageResolutionPresetIdx(w, h) {
+    if (w = 3440 && h = 1440)
+        return 1
+    if (w = 3360 && h = 1440)
+        return 2
+    if (w = 2560 && h = 1440)
+        return 3
+    if (w = 5160 && h = 2160)
+        return 4
+    if (w = 3840 && h = 2160)
+        return 5
+    return 6
+}
+
+OnStagePresetChanged(ddlPreset, edW, edH) {
+    switch ddlPreset.Value {
+        case 1: edW.Value := "3440", edH.Value := "1440"
+        case 2: edW.Value := "3360", edH.Value := "1440"
+        case 3: edW.Value := "2560", edH.Value := "1440"
+        case 4: edW.Value := "5160", edH.Value := "2160"
+        case 5: edW.Value := "3840", edH.Value := "2160"
+    }
+}
+
 ShowSettingsGui() {
-    global SettingsGui, StageAltTabEnabled, PreviewSize, CENTER_MODE
+    global SettingsGui, TARGET_W, TARGET_H, StageAltTabEnabled, PreviewSize, CENTER_MODE
     global AutoStageEnabled, AutoStageRules
     global HkBorderless, HkGlobal, HkFancyZones
 
@@ -370,10 +401,10 @@ ShowSettingsGui() {
     ; --- Behavior & Startup ---
     autoState := GetAutoStartState()
     hasConflict := (autoState.status = "conflict")
-    behH := hasConflict ? 182 : 154
+    behH := hasConflict ? 244 : 216
 
     SettingsGui.SetFont("s9 Bold", "Segoe UI")
-    gbBeh := SettingsGui.AddGroupBox("x16 y14 w476 h" behH, "Behavior & Startup")
+    gbBeh := SettingsGui.AddGroupBox("x16 y14 w476 h" behH, "Behavior, Stage Size & Startup")
     SettingsGui.SetFont("s9 Norm", "Segoe UI")
 
     cbStage := SettingsGui.AddCheckbox("x30 y38 Checked" (StageAltTabEnabled ? 1 : 0), "Enable Main Stage Alt+Tab (restrict Alt+Tab to Main Stage windows)")
@@ -387,7 +418,24 @@ ShowSettingsGui() {
         btnFixAuto.OnEvent("Click", (*) => (WriteAutoStartShortcut(), ShowSettingsGui()))
     }
 
-    SettingsGui.AddText("x30 y+14 w135 +0x200", "Alt+Tab Preview Size:")
+    presets := [
+        "3440 x 1440  (PoE 2 — 21.5:9)",
+        "3360 x 1440  (Standard 21:9)",
+        "2560 x 1440  (Standard 16:9)",
+        "5160 x 2160  (57`" G9 — 21.5:9)",
+        "3840 x 2160  (57`" G9 — 16:9)",
+        "Custom"
+    ]
+    SettingsGui.AddText("x30 y+14 w135 +0x200", "Main Stage Preset:")
+    ddlPreset := SettingsGui.AddDropDownList("x+8 yp-2 w225 Choose" GetStageResolutionPresetIdx(TARGET_W, TARGET_H), presets)
+
+    SettingsGui.AddText("x30 y+10 w135 +0x200", "Stage Width x Height:")
+    edStageW := SettingsGui.AddEdit("x+8 yp-2 w70 Number", TARGET_W)
+    SettingsGui.AddText("x+6 yp+2 w12 Center", "x")
+    edStageH := SettingsGui.AddEdit("x+6 yp-2 w70 Number", TARGET_H)
+    ddlPreset.OnEvent("Change", (*) => OnStagePresetChanged(ddlPreset, edStageW, edStageH))
+
+    SettingsGui.AddText("x30 y+10 w135 +0x200", "Alt+Tab Preview Size:")
     ddlSize := SettingsGui.AddDropDownList("x+8 yp-2 w130 Choose" (PreviewSize = "Normal" ? 1 : 2), ["Normal", "Compact"])
 
     SettingsGui.AddText("x30 y+10 w135 +0x200", "Taskbar Center Mode:")
@@ -437,7 +485,7 @@ ShowSettingsGui() {
     btnSave := SettingsGui.AddButton("x16 y" (hy + hh + 14) " w130 h30 Default", "Save && Apply")
     btnCancel := SettingsGui.AddButton("x+10 yp w90 h30", "Cancel")
 
-    btnSave.OnEvent("Click", (*) => ApplySettingsFromGui(cbStage, cbAuto, ddlSize, ddlCenter, cbAutoStage, lvRules, rowB, rowG, rowF))
+    btnSave.OnEvent("Click", (*) => ApplySettingsFromGui(cbStage, cbAuto, edStageW, edStageH, ddlSize, ddlCenter, cbAutoStage, lvRules, rowB, rowG, rowF))
     btnCancel.OnEvent("Click", (*) => SettingsGui.Destroy())
     SettingsGui.OnEvent("Escape", (*) => SettingsGui.Destroy())
 
@@ -484,10 +532,17 @@ AddHotkeyRow(g, label, currentHk, keyChoices, xPos, yOpt) {
     return { ctrl: cbCtrl, alt: cbAlt, shift: cbShift, win: cbWin, key: cmbKey }
 }
 
-ApplySettingsFromGui(cbStage, cbAuto, ddlSize, ddlCenter, cbAutoStage, lvRules, rowB, rowG, rowF) {
-    global SettingsGui, StageAltTabEnabled, GlobalOverride, PreviewSize, CENTER_MODE
+ApplySettingsFromGui(cbStage, cbAuto, edStageW, edStageH, ddlSize, ddlCenter, cbAutoStage, lvRules, rowB, rowG, rowF) {
+    global SettingsGui, TARGET_W, TARGET_H, StageAltTabEnabled, GlobalOverride, PreviewSize, CENTER_MODE
     global AutoStageEnabled, AutoStageRules
     global HkBorderless, HkGlobal, HkFancyZones
+
+    wNum := IsInteger(Trim(edStageW.Value)) ? Integer(Trim(edStageW.Value)) : 0
+    hNum := IsInteger(Trim(edStageH.Value)) ? Integer(Trim(edStageH.Value)) : 0
+    if (wNum < 640 || hNum < 480) {
+        MsgBox("Main Stage Width must be >= 640 and Height must be >= 480.", "Invalid Stage Resolution", "Icon!")
+        return
+    }
 
     newB := BuildHotkey(rowB.ctrl.Value, rowB.alt.Value, rowB.shift.Value, rowB.win.Value, rowB.key.Text)
     newG := BuildHotkey(rowG.ctrl.Value, rowG.alt.Value, rowG.shift.Value, rowG.win.Value, rowG.key.Text)
@@ -516,6 +571,8 @@ ApplySettingsFromGui(cbStage, cbAuto, ddlSize, ddlCenter, cbAutoStage, lvRules, 
     else
         GlobalOverride := false
 
+    TARGET_W := wNum
+    TARGET_H := hNum
     PreviewSize := ddlSize.Text
     CENTER_MODE := (ddlCenter.Value = 1) ? "monitor" : "workarea"
     AutoStageEnabled := (cbAutoStage.Value = 1)
