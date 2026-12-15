@@ -57,6 +57,7 @@ global StageCycleIdx := 1
 global SwitcherGui := ""
 global SwitcherCards := []
 global SwitcherThumbs := []
+global SwitcherCtrlToIdx := Map()
 global FlashGui := ""
 
 ; Load persisted settings and live Windows Accent color before building UI
@@ -83,6 +84,9 @@ RegisterUserHotkeys()
 
 ; Hook foreground window changes to detect entering/leaving Main Stage
 InitFocusHook()
+
+; Hover-to-highlight for Main Stage Alt+Tab preview cards
+OnMessage(0x0200, OnSwitcherMouseMove)
 
 ; Stage-scoped Alt+Tab (only intercepts when focused inside Main Stage & not in Global mode)
 #HotIf ShouldInterceptAltTab()
@@ -739,6 +743,25 @@ CancelStageAltTab() {
     HideStageSwitcherHud()
 }
 
+SelectAndCommitStageCard(idx, *) {
+    global StageCycleActive, StageCycleIdx
+    if !StageCycleActive
+        return
+    StageCycleIdx := idx
+    CommitStageAltTab()
+}
+
+OnSwitcherMouseMove(wParam, lParam, msg, hwnd) {
+    global StageCycleActive, StageCycleIdx, SwitcherCtrlToIdx
+    if !StageCycleActive
+        return
+    idx := SwitcherCtrlToIdx.Get(hwnd, 0)
+    if (idx && idx != StageCycleIdx) {
+        StageCycleIdx := idx
+        UpdateStageSwitcherSelection()
+    }
+}
+
 ApplyWin11RoundedCorners(hwnd) {
     pref := 2 ; DWMWCP_ROUND
     DllCall("dwmapi\DwmSetWindowAttribute", "ptr", hwnd, "uint", 33, "int*", &pref, "uint", 4)
@@ -747,7 +770,7 @@ ApplyWin11RoundedCorners(hwnd) {
 }
 
 ShowStageSwitcherHud() {
-    global SwitcherGui, SwitcherCards, SwitcherThumbs, StageCycleList, StageCycleIdx
+    global SwitcherGui, SwitcherCards, SwitcherThumbs, SwitcherCtrlToIdx, StageCycleList, StageCycleIdx
     global PreviewSize, HkGlobal, AccentTextHex, AccentBorderHex
 
     DllCall("SetThreadDpiAwarenessContext", "ptr", -4, "ptr")
@@ -789,16 +812,18 @@ ShowStageSwitcherHud() {
     guiW := margin * 2 + cols * cardW + (cols - 1) * gap
     guiH := margin * 2 + headerH + 10 + rows * cardH + (rows - 1) * gap
 
-    SwitcherGui := Gui("+AlwaysOnTop -Caption +ToolWindow +E0x08000020")
+    ; Non-activating (WS_EX_NOACTIVATE) but clickable like native Windows Alt+Tab
+    SwitcherGui := Gui("+AlwaysOnTop -Caption +ToolWindow +E0x08000000")
     SwitcherGui.BackColor := "181B24"
     ApplyWin11RoundedCorners(SwitcherGui.Hwnd)
 
     SwitcherGui.SetFont("s9 Bold c" AccentTextHex, "Segoe UI")
-    headerText := "MAIN STAGE  (Alt+Tab  •  " FormatHotkeyDisplay(HkGlobal) " Global)"
+    headerText := "MAIN STAGE  (Alt+Tab  •  Click to Switch  •  " FormatHotkeyDisplay(HkGlobal) " Global)"
     SwitcherGui.AddText("x" margin " y" margin " w" (guiW - margin * 2) " h" headerH " +0x200", headerText)
 
     SwitcherCards := []
     SwitcherThumbs := []
+    SwitcherCtrlToIdx := Map()
 
     for i, hwnd in StageCycleList {
         col := Mod(i - 1, maxCols)
@@ -822,6 +847,12 @@ ShowStageSwitcherHud() {
         titleCtrl := SwitcherGui.AddText("x" (cx + pad) " y" (cy + 5) " w" thumbW " h" titleH " Background1F2430 +0x200", title)
 
         slotCtrl := SwitcherGui.AddText("x" (cx + pad) " y" (cy + titleH + 6) " w" thumbW " h" thumbH " Background11131A")
+
+        clickFn := SelectAndCommitStageCard.Bind(i)
+        for ctrl in [borderCtrl, innerCtrl, titleCtrl, slotCtrl] {
+            ctrl.OnEvent("Click", clickFn)
+            SwitcherCtrlToIdx[ctrl.Hwnd] := i
+        }
 
         SwitcherCards.Push({
             hwnd: hwnd,
@@ -912,12 +943,13 @@ UpdateStageSwitcherSelection() {
 }
 
 HideStageSwitcherHud() {
-    global SwitcherGui, SwitcherCards, SwitcherThumbs
+    global SwitcherGui, SwitcherCards, SwitcherThumbs, SwitcherCtrlToIdx
     for hThumb in SwitcherThumbs {
         try DllCall("dwmapi\DwmUnregisterThumbnail", "ptr", hThumb)
     }
     SwitcherThumbs := []
     SwitcherCards := []
+    SwitcherCtrlToIdx := Map()
     if IsObject(SwitcherGui) {
         try SwitcherGui.Destroy()
         SwitcherGui := ""
