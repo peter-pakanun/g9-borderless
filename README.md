@@ -51,18 +51,15 @@ You can also run the checker/sync directly from PowerShell:
 .\fancyzones_manager.ps1 -Action Sync
 ```
 
-## Configuration
+## Configuration & Settings UI
 
-The target size and centering mode in `borderless_toggle.ahk` are the single source of truth for both borderless snapping and FancyZones syncing:
+Right-click the tray icon → **`Settings...`** (or double-click the tray icon) to configure everything without editing code (saved to `%AppData%\PoE2Borderless\settings.ini` for both Script and Packed EXE modes):
 
-```ahk
-TARGET_W := 3440
-TARGET_H := 1440
-
-; "monitor"  = keep PoE 2 dead-center on the physical curved G9 (taskbar trims its side zone)
-; "workarea" = center PoE 2 inside WorkingArea (keeps left & right side zones equal width)
-CENTER_MODE := "monitor"
-```
+- **Main Stage Alt+Tab:** Enable/disable stage-scoped `Alt+Tab`.
+- **Start with Windows:** Toggle auto-start (with Script vs. Packed EXE conflict detection and one-click overwrite).
+- **Alt+Tab Preview Size:** **`Normal`** (Windows 11 native thumbnail scale, `480×220` live DWM previews) or **`Compact`** (`304×140`).
+- **Taskbar Center Mode:** **`Monitor Center`** (keeps PoE 2 dead-center on the curved G9) or **`Working Area`** (equalizes left/right sidebars).
+- **Configurable Hotkeys:** Customize **Borderless Stage** (`F13`), **Global / Stage** (`F14`), and **FancyZones Check** (`Ctrl+Alt+Shift+F`) with any combination of `Ctrl / Alt / Shift / Win` + key.
 
 ### Left / Right Vertical Taskbar Support
 Instead of relying on Windows' flaky auto-hide taskbar, you can dock a vertical taskbar on the **Left** or **Right** edge (e.g., via Windhawk's *Vertical Taskbar for Windows 11*, ExplorerPatcher, or StartAllBack):
@@ -89,6 +86,5 @@ The resulting `dist\borderless_toggle.exe` has no external file dependencies and
 
 For the full dual-PC OBS + capture-card optimization guide (`3440×1440` → `2560×1440 YUY2` → `2560×1080` 1:1 crop, active-only capture rules, and Lanczos vs. Area scaling), see [STREAMING_OPTIMIZATION.md](STREAMING_OPTIMIZATION.md).
 
-- **Tray Icon & Menu:** Uses the bundled `app.ico` in both Script (`.ahk`) and Packed EXE (`;@Ahk2Exe-SetMainIcon app.ico`) modes, with all default AutoHotkey tray menu items removed (double-clicking the tray icon opens the FancyZones Check & Sync window).
-- **Auto-start (Tray Menu):** Right-click the tray icon and toggle **`Start with Windows`** (checkbox). It automatically detects whether you are running from a **Script (`.ahk`)** or a **Packed EXE (`.exe`)**; if the existing startup shortcut points to a different mode or path, it prompts to overwrite it (and adds an **`Overwrite Auto-Start to Current Mode`** tray item if deferred).
+- **Tray Icon & Menu:** Uses the bundled `app.ico` in both Script (`.ahk`) and Packed EXE (`;@Ahk2Exe-SetMainIcon app.ico`) modes, with all default AutoHotkey tray menu items removed (double-clicking the tray icon opens **Settings...**). All notifications use the rounded dark flash banner instead of Windows tooltips.
 - **Elevated games:** If a game runs as Administrator, run the script as Administrator or via `AutoHotkey64_UIA.exe`.
