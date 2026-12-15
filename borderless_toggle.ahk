@@ -26,12 +26,24 @@ MANAGED_PROFILE_UUID := "{706F6532-2159-4148-8B00-000000003440}"
 STARTUP_LNK := A_Startup "\PoE2 Borderless Toggle.lnk"
 AUTOSTART_MENU_LABEL := "Start with Windows"
 CONFLICT_MENU_LABEL := "Overwrite Auto-Start to Current Mode"
+STAGE_ALTTAB_MENU_LABEL := "Main Stage Alt+Tab"
 
-; Stores original window state per HWND so pressing Ctrl+Alt+B again restores it
+; --- Runtime State ---
 global SavedWindows := Map()
 global StatusGui := ""
 global StatusEdit := ""
 global ConflictMenuShown := false
+
+; Main Stage Alt+Tab state
+global StageAltTabEnabled := true
+global GlobalOverride := false
+global LastFocusInStage := false
+global StageCycleActive := false
+global StageCycleList := []
+global StageCycleIdx := 1
+global SwitcherGui := ""
+global SwitcherRows := []
+global FlashGui := ""
 
 ; --- Tray Icon & Custom-Only Tray Menu ---
 ICON_PATH := A_ScriptDir "\app.ico"
@@ -48,6 +60,8 @@ A_TrayMenu.Delete()
 A_TrayMenu.Add("Check FancyZones Status (Ctrl+Alt+Shift+F)", (*) => ShowFancyZonesGui("Check"))
 A_TrayMenu.Add("Sync '" MANAGED_PROFILE_NAME "' Profile", (*) => ShowFancyZonesGui("Sync"))
 A_TrayMenu.Add() ; separator
+A_TrayMenu.Add(STAGE_ALTTAB_MENU_LABEL, (*) => ToggleStageAltTabFeature())
+A_TrayMenu.Check(STAGE_ALTTAB_MENU_LABEL)
 A_TrayMenu.Add(AUTOSTART_MENU_LABEL, (*) => ToggleAutoStart())
 A_TrayMenu.Add() ; separator
 A_TrayMenu.Add("Reload", (*) => Reload())
@@ -57,12 +71,399 @@ A_TrayMenu.Default := "Check FancyZones Status (Ctrl+Alt+Shift+F)"
 ; Sync tray checkmark and check for Script vs. Packed EXE startup conflicts on launch
 InitAutoStart()
 
+; Hook foreground window changes to detect entering/leaving Main Stage
+InitFocusHook()
+
 ; --- Hotkeys ---
 ; Ctrl + Alt + B       -> Toggle borderless 3440x1440 on active window
 ;                         (Avoids Win+Alt+B which is Windows 11's built-in HDR toggle)
+; Ctrl + Alt + G       -> Toggle Global / Main Stage Alt+Tab override
 ; Ctrl + Alt + Shift+F -> Open FancyZones Check & Sync window
 ^!b::ToggleBorderless()
+^!g::ToggleGlobalStageHotkey()
 ^+!f::ShowFancyZonesGui("Check")
+
+; Stage-scoped Alt+Tab (only intercepts when focused inside Main Stage & not in Global mode)
+#HotIf ShouldInterceptAltTab()
+!Tab::StageAltTab(1)
++!Tab::StageAltTab(-1)
+#HotIf
+
+#HotIf StageCycleActive
+~*LAlt up::CommitStageAltTab()
+~*RAlt up::CommitStageAltTab()
+*Escape::CancelStageAltTab()
+#HotIf
+
+; ============================================================================
+; Main Stage Alt+Tab & Focus Tracking
+; ============================================================================
+
+InitFocusHook() {
+    global LastFocusInStage, WinEventProc, WinEventHook
+
+    hwnd := WinExist("A")
+    LastFocusInStage := hwnd ? IsMainStageWindow(hwnd) : false
+
+    ; EVENT_SYSTEM_FOREGROUND = 0x0003, WINEVENT_SKIPOWNPROCESS = 0x0002
+    WinEventProc := CallbackCreate(OnForegroundEvent, "Fast", 7)
+    WinEventHook := DllCall("SetWinEventHook"
+        , "uint", 0x0003, "uint", 0x0003
+        , "ptr", 0
+        , "ptr", WinEventProc
+        , "uint", 0, "uint", 0
+        , "uint", 0x0002
+        , "ptr")
+    OnExit(CleanupFocusHook)
+}
+
+CleanupFocusHook(*) {
+    global WinEventHook, WinEventProc
+    if IsSet(WinEventHook) && WinEventHook
+        DllCall("UnhookWinEvent", "ptr", WinEventHook)
+    if IsSet(WinEventProc) && WinEventProc
+        CallbackFree(WinEventProc)
+}
+
+OnForegroundEvent(hWinEventHook, event, hwnd, idObject, idChild, dwEventThread, dwmsEventTime) {
+    if !hwnd
+        return
+    SetTimer(() => HandleFocusChange(hwnd), -15)
+}
+
+HandleFocusChange(hwnd) {
+    global StageAltTabEnabled, GlobalOverride, LastFocusInStage, StageCycleActive
+
+    if StageCycleActive
+        return
+
+    if !DllCall("IsWindow", "ptr", hwnd)
+        return
+
+    ; Ignore transient shell/task-switcher windows so we don't flash falsely
+    cls := ""
+    try cls := WinGetClass(hwnd)
+    if (cls = "" || cls = "MultitaskingViewFrame" || cls = "TaskListThumbnailWnd"
+        || cls = "XamlExplorerHostIslandWindow" || cls = "NotifyIconOverflowWindow"
+        || cls = "Windows.UI.Core.CoreWindow")
+        return
+
+    nowInStage := IsMainStageWindow(hwnd)
+
+    if (nowInStage = LastFocusInStage)
+        return
+
+    LastFocusInStage := nowInStage
+
+    if !StageAltTabEnabled
+        return
+
+    if !nowInStage {
+        ; Left Main Stage by clicking an outside window -> native Global Alt+Tab active
+        if !GlobalOverride
+            ShowModeFlash("Global", Chr(0xE774), "60A5FA")
+    } else {
+        ; Returned to Main Stage -> automatically re-arm Main Stage Alt+Tab
+        if GlobalOverride {
+            GlobalOverride := false
+        }
+        ShowModeFlash("Main Stage", Chr(0xE7F4), "FFB830")
+    }
+}
+
+ToggleStageAltTabFeature() {
+    global StageAltTabEnabled, STAGE_ALTTAB_MENU_LABEL, GlobalOverride
+    StageAltTabEnabled := !StageAltTabEnabled
+    if StageAltTabEnabled {
+        GlobalOverride := false
+        A_TrayMenu.Check(STAGE_ALTTAB_MENU_LABEL)
+        ShowModeFlash("Main Stage", Chr(0xE7F4), "FFB830")
+    } else {
+        CancelStageAltTab()
+        A_TrayMenu.Uncheck(STAGE_ALTTAB_MENU_LABEL)
+        ShowModeFlash("Global", Chr(0xE774), "60A5FA")
+    }
+}
+
+ToggleGlobalStageHotkey() {
+    global StageAltTabEnabled, GlobalOverride, LastFocusInStage
+
+    if !StageAltTabEnabled {
+        ShowModeFlash("Global", Chr(0xE774), "60A5FA")
+        return
+    }
+
+    hwnd := WinExist("A")
+    inStage := hwnd ? IsMainStageWindow(hwnd) : false
+    LastFocusInStage := inStage
+
+    if !inStage {
+        ; Already outside Main Stage -> already in Global mode
+        ShowModeFlash("Global", Chr(0xE774), "60A5FA")
+        return
+    }
+
+    GlobalOverride := !GlobalOverride
+    if GlobalOverride {
+        CancelStageAltTab()
+        ShowModeFlash("Global", Chr(0xE774), "60A5FA")
+    } else {
+        ShowModeFlash("Main Stage", Chr(0xE7F4), "FFB830")
+    }
+}
+
+ShouldInterceptAltTab() {
+    global StageAltTabEnabled, GlobalOverride, StageCycleActive
+    if StageCycleActive
+        return true
+    if (!StageAltTabEnabled || GlobalOverride)
+        return false
+    hwnd := WinExist("A")
+    return hwnd ? IsMainStageWindow(hwnd) : false
+}
+
+IsSwitchableAppWindow(hwnd) {
+    if !hwnd || !DllCall("IsWindowVisible", "ptr", hwnd)
+        return false
+
+    ; Ignore minimized windows (they aren't visually occupying the Main Stage)
+    try {
+        if (WinGetMinMax(hwnd) = -1)
+            return false
+    } catch {
+        return false
+    }
+
+    cls := ""
+    title := ""
+    try {
+        cls := WinGetClass(hwnd)
+        title := WinGetTitle(hwnd)
+    } catch {
+        return false
+    }
+
+    if (title = "" || cls = "Progman" || cls = "WorkerW" || cls = "Shell_TrayWnd"
+        || cls = "Shell_SecondaryTrayWnd" || cls = "AutoHotkeyGUI")
+        return false
+
+    ; Skip tool windows unless they explicitly have WS_EX_APPWINDOW
+    getLong := A_PtrSize = 8 ? "GetWindowLongPtr" : "GetWindowLong"
+    exStyle := DllCall(getLong, "ptr", hwnd, "int", -20, "ptr")
+    if ((exStyle & 0x00000080) && !(exStyle & 0x00040000)) ; WS_EX_TOOLWINDOW & !WS_EX_APPWINDOW
+        return false
+
+    ; Skip DWM-cloaked UWP / other-virtual-desktop ghost windows
+    cloaked := 0
+    DllCall("dwmapi\DwmGetWindowAttribute", "ptr", hwnd, "uint", 14, "uint*", &cloaked, "uint", 4)
+    if cloaked
+        return false
+
+    return true
+}
+
+IsMainStageWindow(hwnd) {
+    if !IsSwitchableAppWindow(hwnd)
+        return false
+
+    DllCall("SetThreadDpiAwarenessContext", "ptr", -4, "ptr")
+    target := GetTargetRect()
+
+    rect := Buffer(16, 0)
+    if !DllCall("GetWindowRect", "ptr", hwnd, "ptr", rect)
+        return false
+
+    wL := NumGet(rect, 0, "int")
+    wT := NumGet(rect, 4, "int")
+    wR := NumGet(rect, 8, "int")
+    wB := NumGet(rect, 12, "int")
+    wW := wR - wL
+    wH := wB - wT
+    if (wW <= 0 || wH <= 0)
+        return false
+
+    ; Compute overlap ratio with the Main Stage rectangle (>= 50% inside Main Stage)
+    ovL := Max(wL, target.x)
+    ovT := Max(wT, target.y)
+    ovR := Min(wR, target.x + target.w)
+    ovB := Min(wB, target.y + target.h)
+
+    if (ovR <= ovL || ovB <= ovT)
+        return false
+
+    overlapArea := (ovR - ovL) * (ovB - ovT)
+    winArea := wW * wH
+    return (overlapArea / winArea) >= 0.5
+}
+
+GetMainStageWindows() {
+    list := []
+    for hwnd in WinGetList() {
+        if IsMainStageWindow(hwnd)
+            list.Push(hwnd)
+    }
+    return list
+}
+
+StageAltTab(dir := 1) {
+    global StageCycleActive, StageCycleList, StageCycleIdx
+
+    if !StageCycleActive {
+        StageCycleList := GetMainStageWindows()
+        if (StageCycleList.Length <= 1) {
+            ShowModeFlash("Main Stage (1 window)", Chr(0xE7F4), "FFB830")
+            return
+        }
+        StageCycleActive := true
+        StageCycleIdx := (dir > 0) ? 2 : StageCycleList.Length
+    } else {
+        StageCycleIdx += dir
+        if (StageCycleIdx > StageCycleList.Length)
+            StageCycleIdx := 1
+        else if (StageCycleIdx < 1)
+            StageCycleIdx := StageCycleList.Length
+    }
+
+    ; Fast-tap optimization: if Alt is already released, switch immediately with zero HUD delay
+    if !GetKeyState("Alt", "P") {
+        CommitStageAltTab()
+        return
+    }
+
+    ShowStageSwitcherHud()
+}
+
+CommitStageAltTab() {
+    global StageCycleActive, StageCycleList, StageCycleIdx, LastFocusInStage
+
+    if !StageCycleActive
+        return
+
+    targetHwnd := (StageCycleIdx >= 1 && StageCycleIdx <= StageCycleList.Length)
+        ? StageCycleList[StageCycleIdx] : 0
+
+    StageCycleActive := false
+    HideStageSwitcherHud()
+
+    if (targetHwnd && DllCall("IsWindow", "ptr", targetHwnd)) {
+        LastFocusInStage := true
+        try WinActivate(targetHwnd)
+    }
+}
+
+CancelStageAltTab() {
+    global StageCycleActive
+    if !StageCycleActive
+        return
+    StageCycleActive := false
+    HideStageSwitcherHud()
+}
+
+ShowStageSwitcherHud() {
+    global SwitcherGui, SwitcherRows, StageCycleList, StageCycleIdx
+
+    DllCall("SetThreadDpiAwarenessContext", "ptr", -4, "ptr")
+    target := GetTargetRect()
+
+    if IsObject(SwitcherGui) {
+        try SwitcherGui.Destroy()
+    }
+    SwitcherRows := []
+
+    ; Non-activating, click-through overlay centered in the Main Stage
+    SwitcherGui := Gui("+AlwaysOnTop -Caption +ToolWindow +Border +E0x08000020")
+    SwitcherGui.BackColor := "14161D"
+    SwitcherGui.MarginX := 14
+    SwitcherGui.MarginY := 10
+
+    SwitcherGui.SetFont("s9 Bold cFFB830", "Segoe UI")
+    SwitcherGui.AddText("w440", "MAIN STAGE  (Alt+Tab)")
+
+    for i, hwnd in StageCycleList {
+        title := ""
+        try title := WinGetTitle(hwnd)
+        if (StrLen(title) > 58)
+            title := SubStr(title, 1, 55) "..."
+
+        isSel := (i = StageCycleIdx)
+        if isSel {
+            SwitcherGui.SetFont("s10 Bold c14161D", "Segoe UI")
+            ctrl := SwitcherGui.AddText("w440 BackgroundFFB830 +0x200 h26", "  >  " title)
+        } else {
+            SwitcherGui.SetFont("s10 Norm cD8DEE9", "Segoe UI")
+            ctrl := SwitcherGui.AddText("w440 Background1E222E +0x200 h26", "     " title)
+        }
+        SwitcherRows.Push(ctrl)
+    }
+
+    SwitcherGui.Show("AutoSize NoActivate Hide")
+    WinSetTransparent(240, SwitcherGui.Hwnd)
+
+    ; Center inside the Main Stage (physical pixels)
+    rect := Buffer(16, 0)
+    DllCall("GetWindowRect", "ptr", SwitcherGui.Hwnd, "ptr", rect)
+    guiW := NumGet(rect, 8, "int") - NumGet(rect, 0, "int")
+    guiH := NumGet(rect, 12, "int") - NumGet(rect, 4, "int")
+    posX := target.x + Round((target.w - guiW) / 2)
+    posY := target.y + Round((target.h - guiH) / 2)
+
+    DllCall("SetWindowPos", "ptr", SwitcherGui.Hwnd, "ptr", -1
+        , "int", posX, "int", posY, "int", 0, "int", 0
+        , "uint", 0x0051) ; SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW
+}
+
+HideStageSwitcherHud() {
+    global SwitcherGui
+    if IsObject(SwitcherGui) {
+        try SwitcherGui.Destroy()
+        SwitcherGui := ""
+    }
+}
+
+ShowModeFlash(label, glyph, accentHex := "60A5FA") {
+    global FlashGui
+
+    DllCall("SetThreadDpiAwarenessContext", "ptr", -4, "ptr")
+    target := GetTargetRect()
+
+    if IsObject(FlashGui) {
+        try FlashGui.Destroy()
+    }
+
+    ; Click-through, non-activating pill banner near top-center of Main Stage
+    FlashGui := Gui("+AlwaysOnTop -Caption +ToolWindow +Border +E0x08000020")
+    FlashGui.BackColor := "14161D"
+    FlashGui.MarginX := 16
+    FlashGui.MarginY := 10
+
+    FlashGui.SetFont("s14 c" accentHex, "Segoe Fluent Icons")
+    FlashGui.AddText("xm ym +0x200", glyph)
+    FlashGui.SetFont("s12 Bold c" accentHex, "Segoe UI")
+    FlashGui.AddText("x+10 yp +0x200", label)
+
+    FlashGui.Show("AutoSize NoActivate Hide")
+    WinSetTransparent(230, FlashGui.Hwnd)
+
+    rect := Buffer(16, 0)
+    DllCall("GetWindowRect", "ptr", FlashGui.Hwnd, "ptr", rect)
+    guiW := NumGet(rect, 8, "int") - NumGet(rect, 0, "int")
+    posX := target.x + Round((target.w - guiW) / 2)
+    posY := target.y + 44
+
+    DllCall("SetWindowPos", "ptr", FlashGui.Hwnd, "ptr", -1
+        , "int", posX, "int", posY, "int", 0, "int", 0
+        , "uint", 0x0051) ; SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW
+
+    SetTimer(HideModeFlash, -900)
+}
+
+HideModeFlash() {
+    global FlashGui
+    if IsObject(FlashGui) {
+        try FlashGui.Destroy()
+        FlashGui := ""
+    }
+}
 
 ; ============================================================================
 ; Auto-Start Management (Script vs. Packed EXE conflict detection & resolution)
@@ -158,7 +559,7 @@ RefreshAutoStartMenu() {
 
     if (state.status = "conflict") {
         if !ConflictMenuShown {
-            A_TrayMenu.Insert("5&", CONFLICT_MENU_LABEL, (*) => OverwriteAutoStartPrompt(false))
+            A_TrayMenu.Insert("6&", CONFLICT_MENU_LABEL, (*) => OverwriteAutoStartPrompt(false))
             ConflictMenuShown := true
         }
     } else if ConflictMenuShown {
@@ -388,7 +789,7 @@ ShowFancyZonesGui(initialAction := "Check") {
 
     StatusGui := Gui("+AlwaysOnTop -MinimizeBox", "PoE2 21.5:9 - FancyZones Check & Sync")
     StatusGui.SetFont("s10", "Consolas")
-    StatusEdit := StatusGui.AddEdit("w680 r20 ReadOnly -Wrap +HScroll", "Checking FancyZones...")
+    StatusEdit := StatusGui.AddEdit("w680 r22 ReadOnly -Wrap +HScroll", "Checking FancyZones...")
 
     StatusGui.SetFont("s9", "Segoe UI")
     btnSync := StatusGui.AddButton("w220 h30", "Sync AHK-Managed Profile")

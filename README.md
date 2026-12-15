@@ -24,6 +24,8 @@ Tooling for streaming **Path of Exile 2** on a 32:9 super-ultrawide monitor (suc
 | Hotkey | Action |
 | --- | --- |
 | **`Ctrl + Alt + B`** | Toggle borderless `3440×1440` centered (`X=840, Y=0`) on the active window. Press again to restore borders and previous position. |
+| **`Ctrl + Alt + G`** | Toggle **Global / Main Stage** mode for `Alt+Tab` (flashes a **Global** / **Main Stage** badge). |
+| **`Alt + Tab`** *(in Main Stage)* | Cycles **only** through windows inside the `3440×1440` Main Stage (skips sidebars and OBS projectors on other monitors). Clicking outside or pressing `Ctrl + Alt + G` restores native global `Alt+Tab`. |
 | **`Ctrl + Alt + Shift + F`** | Open the **FancyZones Check & Sync** window to verify your active FancyZones layout and see exact pixel deltas/adjustments. |
 
 > **Why `Ctrl + Alt + B` instead of `Win + Alt + B`?** `Win + Alt + B` is Windows 11's built-in shortcut to toggle HDR on/off.
