@@ -44,6 +44,10 @@ global StatusEdit := ""
 global SettingsGui := ""
 global ConflictMenuShown := false
 
+; Live Windows Accent Colors (loaded from Windows AccentPalette & updated on WM_DWMCOLORIZATIONCOLORCHANGED)
+global AccentTextHex := "FFB830"
+global AccentBorderHex := "FFB830"
+
 ; Main Stage Alt+Tab state
 global GlobalOverride := false
 global LastFocusInStage := false
@@ -55,8 +59,9 @@ global SwitcherCards := []
 global SwitcherThumbs := []
 global FlashGui := ""
 
-; Load persisted settings before building tray menu & hotkeys
+; Load persisted settings and live Windows Accent color before building UI
 LoadSettings()
+InitAccentColorWatcher()
 
 ; --- Tray Icon & Clean Custom-Only Tray Menu ---
 ICON_PATH := A_ScriptDir "\app.ico"
@@ -296,41 +301,47 @@ ShowSettingsGui() {
     SettingsGui.MarginY := 14
 
     ; --- Behavior & Startup ---
+    autoState := GetAutoStartState()
+    hasConflict := (autoState.status = "conflict")
+    behH := hasConflict ? 182 : 154
+
     SettingsGui.SetFont("s9 Bold", "Segoe UI")
-    SettingsGui.AddGroupBox("w470 h148", "Behavior & Startup")
+    gbBeh := SettingsGui.AddGroupBox("x16 y14 w476 h" behH, "Behavior & Startup")
     SettingsGui.SetFont("s9 Norm", "Segoe UI")
 
-    cbStage := SettingsGui.AddCheckbox("xp+14 yp+24 Checked" (StageAltTabEnabled ? 1 : 0), "Enable Main Stage Alt+Tab (restrict Alt+Tab to Main Stage windows)")
+    cbStage := SettingsGui.AddCheckbox("x30 y38 Checked" (StageAltTabEnabled ? 1 : 0), "Enable Main Stage Alt+Tab (restrict Alt+Tab to Main Stage windows)")
+    cbAuto := SettingsGui.AddCheckbox("x30 y+10 Checked" (autoState.status != "disabled" ? 1 : 0), "Start with Windows (" (A_IsCompiled ? "Packed EXE" : "Script") ")")
 
-    autoState := GetAutoStartState()
-    cbAuto := SettingsGui.AddCheckbox("xp y+10 Checked" (autoState.status != "disabled" ? 1 : 0), "Start with Windows (" (A_IsCompiled ? "Packed EXE" : "Script") ")")
-
-    if (autoState.status = "conflict") {
+    if hasConflict {
         SettingsGui.SetFont("s8 cD97706", "Segoe UI")
-        SettingsGui.AddText("xp+20 y+4 w300", "Conflict: currently points to " autoState.existing.mode)
+        SettingsGui.AddText("x50 y+4 w290", "Conflict: currently points to " autoState.existing.mode)
         SettingsGui.SetFont("s9 Norm cDefault", "Segoe UI")
         btnFixAuto := SettingsGui.AddButton("x+8 yp-4 w110 h24", "Overwrite Now")
         btnFixAuto.OnEvent("Click", (*) => (WriteAutoStartShortcut(), ShowSettingsGui()))
     }
 
-    SettingsGui.AddText("x30 y+14 w130 +0x200", "Alt+Tab Preview Size:")
+    SettingsGui.AddText("x30 y+14 w135 +0x200", "Alt+Tab Preview Size:")
     ddlSize := SettingsGui.AddDropDownList("x+8 yp-2 w130 Choose" (PreviewSize = "Normal" ? 1 : 2), ["Normal", "Compact"])
 
-    SettingsGui.AddText("x30 y+10 w130 +0x200", "Taskbar Center Mode:")
-    ddlCenter := SettingsGui.AddDropDownList("x+8 yp-2 w220 Choose" (CENTER_MODE = "monitor" ? 1 : 2), ["Monitor Center (Curved G9)", "Working Area (Equal Sidebars)"])
+    SettingsGui.AddText("x30 y+10 w135 +0x200", "Taskbar Center Mode:")
+    ddlCenter := SettingsGui.AddDropDownList("x+8 yp-2 w225 Choose" (CENTER_MODE = "monitor" ? 1 : 2), ["Monitor Center (Curved G9)", "Working Area (Equal Sidebars)"])
 
     ; --- Hotkeys ---
+    gbBeh.GetPos(&bx, &by, &bw, &bh)
+    hkTop := by + bh + 14
+
     SettingsGui.SetFont("s9 Bold", "Segoe UI")
-    SettingsGui.AddGroupBox("x16 y+18 w470 h146", "Hotkeys (Modifiers + Key)")
+    gbHk := SettingsGui.AddGroupBox("x16 y" hkTop " w476 h138", "Hotkeys (Modifiers + Key)")
     SettingsGui.SetFont("s9 Norm", "Segoe UI")
 
     keyChoices := GetHotkeyChoices()
-    rowB := AddHotkeyRow(SettingsGui, "Borderless Stage:", HkBorderless, keyChoices, 30, "+26")
-    rowG := AddHotkeyRow(SettingsGui, "Global / Stage:", HkGlobal, keyChoices, 30, "+12")
-    rowF := AddHotkeyRow(SettingsGui, "FancyZones Check:", HkFancyZones, keyChoices, 30, "+12")
+    rowB := AddHotkeyRow(SettingsGui, "Borderless Stage:", HkBorderless, keyChoices, 30, "y" (hkTop + 28))
+    rowG := AddHotkeyRow(SettingsGui, "Global / Stage:", HkGlobal, keyChoices, 30, "y+12")
+    rowF := AddHotkeyRow(SettingsGui, "FancyZones Check:", HkFancyZones, keyChoices, 30, "y+12")
 
     ; --- Footer Buttons ---
-    btnSave := SettingsGui.AddButton("x16 y+24 w130 h30 Default", "Save && Apply")
+    gbHk.GetPos(&hx, &hy, &hw, &hh)
+    btnSave := SettingsGui.AddButton("x16 y" (hy + hh + 14) " w130 h30 Default", "Save && Apply")
     btnCancel := SettingsGui.AddButton("x+10 yp w90 h30", "Cancel")
 
     btnSave.OnEvent("Click", (*) => ApplySettingsFromGui(cbStage, cbAuto, ddlSize, ddlCenter, rowB, rowG, rowF))
@@ -340,14 +351,14 @@ ShowSettingsGui() {
     SettingsGui.Show("AutoSize Center")
 }
 
-AddHotkeyRow(g, label, currentHk, keyChoices, xPos, ySpec) {
+AddHotkeyRow(g, label, currentHk, keyChoices, xPos, yOpt) {
     p := ParseHotkey(currentHk)
-    g.AddText("x" xPos " y" ySpec " w115 +0x200", label)
+    g.AddText("x" xPos " " yOpt " w115 +0x200", label)
     cbCtrl  := g.AddCheckbox("x+6 yp+2 w44 Checked" (p.ctrl ? 1 : 0), "Ctrl")
     cbAlt   := g.AddCheckbox("x+4 yp w40 Checked" (p.alt ? 1 : 0), "Alt")
     cbShift := g.AddCheckbox("x+4 yp w48 Checked" (p.shift ? 1 : 0), "Shift")
     cbWin   := g.AddCheckbox("x+4 yp w44 Checked" (p.win ? 1 : 0), "Win")
-    cmbKey  := g.AddComboBox("x+8 yp-3 w110", keyChoices)
+    cmbKey  := g.AddComboBox("x+8 yp-3 w115", keyChoices)
     cmbKey.Text := StrLen(p.key) = 1 ? StrUpper(p.key) : p.key
     return { ctrl: cbCtrl, alt: cbAlt, shift: cbShift, win: cbWin, key: cmbKey }
 }
@@ -417,6 +428,73 @@ ApplySettingsFromGui(cbStage, cbAuto, ddlSize, ddlCenter, rowB, rowG, rowF) {
 }
 
 ; ============================================================================
+; Windows Accent Color Detection & Live Change Watcher
+; ============================================================================
+
+InitAccentColorWatcher() {
+    RefreshWindowsAccentColor()
+    ; WM_DWMCOLORIZATIONCOLORCHANGED (0x0320) & WM_SETTINGCHANGE (0x001A)
+    OnMessage(0x0320, OnAccentColorChanged)
+    OnMessage(0x001A, OnSettingChanged)
+}
+
+OnAccentColorChanged(wParam, lParam, msg, hwnd) {
+    SetTimer(RefreshWindowsAccentColor, -50)
+}
+
+OnSettingChanged(wParam, lParam, msg, hwnd) {
+    if (lParam && StrGet(lParam) = "ImmersiveColorSet")
+        SetTimer(RefreshWindowsAccentColor, -50)
+}
+
+EnsureReadableOnDark(hexRgb) {
+    r := Integer("0x" SubStr(hexRgb, 1, 2))
+    g := Integer("0x" SubStr(hexRgb, 3, 2))
+    b := Integer("0x" SubStr(hexRgb, 5, 2))
+    ; Perceived luminance (0..255); lift very dark accents so text stays legible on #181B24
+    luma := 0.299 * r + 0.587 * g + 0.114 * b
+    if (luma < 80) {
+        boost := (luma < 10) ? 110 : Min(2.6, 105 / luma)
+        if (luma < 10) {
+            r := Min(255, r + boost), g := Min(255, g + boost), b := Min(255, b + boost)
+        } else {
+            r := Min(255, Round(r * boost)), g := Min(255, Round(g * boost)), b := Min(255, Round(b * boost))
+        }
+    }
+    return Format("{:02X}{:02X}{:02X}", r, g, b)
+}
+
+RefreshWindowsAccentColor() {
+    global AccentTextHex, AccentBorderHex, StageCycleActive
+
+    ; Prefer Windows 11's AccentPalette (Slot 0 = AccentLight3 for dark-mode text/icons,
+    ; Slot 1 = AccentLight2 for dark-mode borders) so deep/dark accent colors stay vivid.
+    try {
+        pal := RegRead("HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\Accent", "AccentPalette")
+        if (StrLen(pal) >= 16) {
+            light3 := SubStr(pal, 1, 6)  ; Slot 0: RRGGBB
+            light2 := SubStr(pal, 9, 6)  ; Slot 1: RRGGBB
+            AccentTextHex := EnsureReadableOnDark(light3)
+            AccentBorderHex := EnsureReadableOnDark(light2)
+            if StageCycleActive
+                UpdateStageSwitcherSelection()
+            return
+        }
+    }
+
+    ; Fallback to DWM AccentColor (ABGR little-endian DWORD)
+    try {
+        ac := RegRead("HKCU\SOFTWARE\Microsoft\Windows\DWM", "AccentColor")
+        r := ac & 0xFF
+        g := (ac >> 8) & 0xFF
+        b := (ac >> 16) & 0xFF
+        hex := EnsureReadableOnDark(Format("{:02X}{:02X}{:02X}", r, g, b))
+        AccentTextHex := hex
+        AccentBorderHex := hex
+    }
+}
+
+; ============================================================================
 ; Main Stage Alt+Tab & Focus Tracking
 ; ============================================================================
 
@@ -453,7 +531,7 @@ OnForegroundEvent(hWinEventHook, event, hwnd, idObject, idChild, dwEventThread, 
 }
 
 HandleFocusChange(hwnd) {
-    global StageAltTabEnabled, GlobalOverride, LastFocusInStage, StageCycleActive
+    global StageAltTabEnabled, GlobalOverride, LastFocusInStage, StageCycleActive, AccentTextHex
 
     if StageCycleActive
         return
@@ -485,12 +563,12 @@ HandleFocusChange(hwnd) {
     } else {
         if GlobalOverride
             GlobalOverride := false
-        ShowModeFlash("Main Stage", Chr(0xE7F4), "FFB830", 900)
+        ShowModeFlash("Main Stage", Chr(0xE7F4), AccentTextHex, 900)
     }
 }
 
 ToggleGlobalStageHotkey() {
-    global StageAltTabEnabled, GlobalOverride, LastFocusInStage
+    global StageAltTabEnabled, GlobalOverride, LastFocusInStage, AccentTextHex
 
     if !StageAltTabEnabled {
         ShowModeFlash("Global", Chr(0xE774), "60A5FA", 900)
@@ -511,7 +589,7 @@ ToggleGlobalStageHotkey() {
         CancelStageAltTab()
         ShowModeFlash("Global", Chr(0xE774), "60A5FA", 900)
     } else {
-        ShowModeFlash("Main Stage", Chr(0xE7F4), "FFB830", 900)
+        ShowModeFlash("Main Stage", Chr(0xE7F4), AccentTextHex, 900)
     }
 }
 
@@ -605,13 +683,13 @@ GetMainStageWindows() {
 }
 
 StageAltTab(dir := 1) {
-    global StageCycleActive, StageCycleList, StageCycleIdx
+    global StageCycleActive, StageCycleList, StageCycleIdx, AccentTextHex
 
     isFirstPress := !StageCycleActive
     if isFirstPress {
         StageCycleList := GetMainStageWindows()
         if (StageCycleList.Length <= 1) {
-            ShowModeFlash("Main Stage (1 window)", Chr(0xE7F4), "FFB830", 900)
+            ShowModeFlash("Main Stage (1 window)", Chr(0xE7F4), AccentTextHex, 900)
             return
         }
         StageCycleActive := true
@@ -670,7 +748,7 @@ ApplyWin11RoundedCorners(hwnd) {
 
 ShowStageSwitcherHud() {
     global SwitcherGui, SwitcherCards, SwitcherThumbs, StageCycleList, StageCycleIdx
-    global PreviewSize, HkGlobal
+    global PreviewSize, HkGlobal, AccentTextHex, AccentBorderHex
 
     DllCall("SetThreadDpiAwarenessContext", "ptr", -4, "ptr")
     target := GetTargetRect()
@@ -715,7 +793,7 @@ ShowStageSwitcherHud() {
     SwitcherGui.BackColor := "181B24"
     ApplyWin11RoundedCorners(SwitcherGui.Hwnd)
 
-    SwitcherGui.SetFont("s9 Bold cFFB830", "Segoe UI")
+    SwitcherGui.SetFont("s9 Bold c" AccentTextHex, "Segoe UI")
     headerText := "MAIN STAGE  (Alt+Tab  •  " FormatHotkeyDisplay(HkGlobal) " Global)"
     SwitcherGui.AddText("x" margin " y" margin " w" (guiW - margin * 2) " h" headerH " +0x200", headerText)
 
@@ -734,8 +812,8 @@ ShowStageSwitcherHud() {
             title := SubStr(title, 1, maxTitleChars - 3) "..."
 
         isSel := (i = StageCycleIdx)
-        borderBg := isSel ? "FFB830" : "2B3142"
-        titleFg := isSel ? "FFB830" : "D8DEE9"
+        borderBg := isSel ? AccentBorderHex : "2B3142"
+        titleFg := isSel ? AccentTextHex : "D8DEE9"
 
         borderCtrl := SwitcherGui.AddText("x" cx " y" cy " w" cardW " h" cardH " Background" borderBg)
         innerCtrl := SwitcherGui.AddText("x" (cx + 3) " y" (cy + 3) " w" (cardW - 6) " h" (cardH - 6) " Background1F2430")
@@ -821,13 +899,13 @@ RegisterCardThumbnail(destHwnd, srcHwnd, slotHwnd) {
 }
 
 UpdateStageSwitcherSelection() {
-    global SwitcherCards, StageCycleIdx
+    global SwitcherCards, StageCycleIdx, AccentTextHex, AccentBorderHex
     for i, card in SwitcherCards {
         isSel := (i = StageCycleIdx)
-        card.border.Opt("+Background" (isSel ? "FFB830" : "2B3142"))
+        card.border.Opt("+Background" (isSel ? AccentBorderHex : "2B3142"))
         card.border.Redraw()
         card.inner.Redraw()
-        card.title.SetFont(card.titleFont " Bold c" (isSel ? "FFB830" : "D8DEE9"), "Segoe UI")
+        card.title.SetFont(card.titleFont " Bold c" (isSel ? AccentTextHex : "D8DEE9"), "Segoe UI")
         card.title.Redraw()
         card.slot.Redraw()
     }
@@ -1041,7 +1119,7 @@ GetTargetRect() {
 }
 
 ToggleBorderless() {
-    global SavedWindows, GlobalOverride, LastFocusInStage
+    global SavedWindows, GlobalOverride, LastFocusInStage, AccentTextHex
 
     DllCall("SetThreadDpiAwarenessContext", "ptr", -4, "ptr")
     target := GetTargetRect()
@@ -1107,7 +1185,7 @@ ToggleBorderless() {
 
     GlobalOverride := false
     LastFocusInStage := true
-    ShowModeFlash("Main Stage ON (" target.w "x" target.h ")", Chr(0xE7F4), "FFB830", 1100)
+    ShowModeFlash("Main Stage ON (" target.w "x" target.h ")", Chr(0xE7F4), AccentTextHex, 1100)
 }
 
 ; ============================================================================

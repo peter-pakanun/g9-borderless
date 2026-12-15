@@ -86,5 +86,5 @@ The resulting `dist\borderless_toggle.exe` has no external file dependencies and
 
 For the full dual-PC OBS + capture-card optimization guide (`3440×1440` → `2560×1440 YUY2` → `2560×1080` 1:1 crop, active-only capture rules, and Lanczos vs. Area scaling), see [STREAMING_OPTIMIZATION.md](STREAMING_OPTIMIZATION.md).
 
-- **Tray Icon & Menu:** Uses the bundled `app.ico` in both Script (`.ahk`) and Packed EXE (`;@Ahk2Exe-SetMainIcon app.ico`) modes, with all default AutoHotkey tray menu items removed (double-clicking the tray icon opens **Settings...**). All notifications use the rounded dark flash banner instead of Windows tooltips.
+- **Tray Icon & Menu:** Uses the bundled `app.ico` in both Script (`.ahk`) and Packed EXE (`;@Ahk2Exe-SetMainIcon app.ico`) modes, with all default AutoHotkey tray menu items removed (double-clicking the tray icon opens **Settings...**). All notifications use the rounded dark flash banner instead of Windows tooltips, and the Alt+Tab switcher & Main Stage flash banners automatically sync to your **Windows Accent Color** (watching live changes via `WM_DWMCOLORIZATIONCOLORCHANGED`).
 - **Elevated games:** If a game runs as Administrator, run the script as Administrator or via `AutoHotkey64_UIA.exe`.
