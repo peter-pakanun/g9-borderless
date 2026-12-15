@@ -1,0 +1,81 @@
+name: Build & Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+      - '[0-9]+.[0-9]+.[0-9]+'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-release:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download AutoHotkey v2 & Ahk2Exe
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory -Force -Path tools/ahk, tools/ahk2exe, dist | Out-Null
+
+          $ahkUrl = 'https://github.com/AutoHotkey/AutoHotkey/releases/download/v2.0.34/AutoHotkey_2.0.34.zip'
+          $compilerUrl = 'https://github.com/AutoHotkey/Ahk2Exe/releases/download/Ahk2Exe1.1.37.02a2/Ahk2Exe1.1.37.02a2.zip'
+
+          Invoke-WebRequest -Uri $ahkUrl -OutFile tools/ahk.zip
+          Invoke-WebRequest -Uri $compilerUrl -OutFile tools/ahk2exe.zip
+
+          Expand-Archive -Path tools/ahk.zip -DestinationPath tools/ahk -Force
+          Expand-Archive -Path tools/ahk2exe.zip -DestinationPath tools/ahk2exe -Force
+
+      - name: Validate AHK v2 script
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $p = Start-Process -FilePath (Resolve-Path 'tools/ahk/AutoHotkey64.exe') `
+            -ArgumentList '/Validate','/ErrorStdOut=UTF-8','borderless_toggle.ahk' `
+            -Wait -PassThru -NoNewWindow
+          if ($p.ExitCode -ne 0) {
+            Write-Error "AutoHotkey validation failed with exit code $($p.ExitCode)"
+            exit $p.ExitCode
+          }
+
+      - name: Compile single-file EXE with Ahk2Exe
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $compiler = (Resolve-Path 'tools/ahk2exe/Ahk2Exe.exe').Path
+          $baseExe  = (Resolve-Path 'tools/ahk/AutoHotkey64.exe').Path
+          $inScript = (Resolve-Path 'borderless_toggle.ahk').Path
+          $iconFile = (Resolve-Path 'app.ico').Path
+          $outExe   = Join-Path (Resolve-Path 'dist').Path 'borderless_toggle.exe'
+
+          $p = Start-Process -FilePath $compiler `
+            -ArgumentList "/in `"$inScript`" /out `"$outExe`" /icon `"$iconFile`" /base `"$baseExe`"" `
+            -Wait -PassThru -NoNewWindow
+          if ($p.ExitCode -ne 0 -or -not (Test-Path $outExe)) {
+            Write-Error "Ahk2Exe failed with exit code $($p.ExitCode)"
+            exit 1
+          }
+
+          $hash = (Get-FileHash -Path $outExe -Algorithm SHA256).Hash.ToLower()
+          "$hash  borderless_toggle.exe" | Out-File -FilePath 'dist/SHA256SUMS.txt' -Encoding ascii
+          Get-Item 'dist/borderless_toggle.exe', 'dist/SHA256SUMS.txt' | Format-Table Name, Length
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $tag = $env:GITHUB_REF_NAME
+          gh release create $tag `
+            dist/borderless_toggle.exe `
+            dist/SHA256SUMS.txt `
+            --title "$tag" `
+            --generate-notes
